@@ -1,74 +1,49 @@
-# Himawari Print Bridge v0.3.2
+# Himawari Print Bridge v0.3.1
 
-Android print bridge: PHP Web POS → Android deep link → Bluetooth Classic SPP → printer ESC/POS 58 mm.
+Android bridge untuk Web POS PHP → Bluetooth Classic SPP → printer thermal 58 mm (termasuk PUTIAN POS58-01 / RPP02N).
 
-Target pengujian pengguna: iQOO 13 + PUTIAN POS58-01 / RPP02N.
+## Fitur v0.3.1
+- Deep link `himawariprint://print?data=...` tetap kompatibel dengan contoh PHP v0.3.0.
+- Cetak otomatis saat aplikasi dibuka oleh link PHP.
+- Satu worker executor agar pekerjaan cetak diproses serial.
+- Anti-cetak-ganda berbasis ID transaksi (maksimum 300 ID terakhir).
+- Riwayat lokal 100 pekerjaan terakhir: SUCCESS / FAILED / DUPLICATE.
+- Reconnect retry dua kali untuk koneksi Bluetooth.
+- Tombol muat ulang printer dan cetak tes.
+- ESC/POS 58 mm, 32 kolom, pemotong kertas (jika printer mendukung).
 
-## Fitur
-- Kompatibel dengan deep link v0.3.0/v0.3.1: `himawariprint://print?data=...`
-- Cetak otomatis saat aplikasi dibuka dari browser.
-- Printer Bluetooth yang dipilih disimpan sebagai printer pilihan.
-- Pemrosesan cetak serial melalui single-thread executor.
-- Anti-duplikasi berdasarkan ID invoice yang pernah sukses dicetak.
-- Callback HTTP POST ke PHP untuk status PRINTING, SUCCESS, FAILED, DUPLICATE, REJECTED.
-- Header autentikasi `X-Bridge-Token` bila callback_token disertakan.
-- Contoh endpoint callback PHP dengan validasi token dan pencatatan JSONL.
-- Riwayat lokal.
+## Build APK
+1. Buka folder ini di Android Studio.
+2. Gunakan JDK 17, Android Gradle Plugin 8.7.3, Gradle wrapper Android Studio yang sesuai.
+3. Build > Build APK(s).
+4. Pasang APK di Android.
 
-## Build
-1. Buka project di Android Studio.
-2. Gunakan JDK 17.
-3. Build APK melalui Build > Build APK(s), atau jalankan `gradle assembleDebug`.
-4. Instal APK dan izinkan Nearby devices/Bluetooth.
-5. Pair printer dari Settings Android.
-6. Buka aplikasi, pilih printer, lalu lakukan Cetak tes.
+## Pairing dan uji
+1. Pair RPP02N dari Pengaturan Bluetooth Android terlebih dahulu.
+2. Buka app, pilih printer dari daftar.
+3. Cetak tes.
+4. Buka `web-pos-php/receipt-example.php?auto=1` dari browser PHP yang sama untuk uji cetak otomatis.
 
-## Konfigurasi PHP
-Pada payload receipt, tambahkan:
+## Integrasi PHP produksi
+- Buat `id` unik dan permanen untuk setiap invoice (misalnya nomor faktur).
+- Panggil deep link hanya setelah transaksi sukses di-commit.
+- Jangan membuat ID baru ketika tombol cetak ditekan ulang; gunakan ID invoice yang sama agar anti-duplikasi bekerja.
+- Jika perlu cetak ulang yang disengaja, sediakan mekanisme "izinkan cetak ulang" terpisah. Versi ini menolak ID yang sudah sukses dicetak.
+- Hindari memasukkan data sensitif yang tidak diperlukan ke payload.
 
-```php
-'request_id' => bin2hex(random_bytes(16)),
-'callback_url' => 'https://domain-anda/api/print-callback.php',
-'callback_token' => 'TOKEN_RAHASIA'
-```
+## Format JSON
+`id`, `store`, `date`, `cashier`, `items[]` dengan `name`, `qty`, `price`, `total`, lalu `subtotal`, `discount`, `tax`, `grand_total`, `payment`, `footer`.
 
-`request_id` unik untuk setiap percobaan cetak; `id` tetap merupakan nomor invoice.
-`callback_url` harus dapat dijangkau dari jaringan Android. Gunakan HTTPS untuk produksi.
-Untuk pengujian HTTP lokal, Android cleartext diaktifkan pada manifest; jangan gunakan HTTP terbuka pada jaringan publik.
-Atur environment server:
-`HIMAWARI_BRIDGE_TOKEN=TOKEN_RAHASIA`
-
-Endpoint contoh:
-`web-pos-php/print-callback.php`
-
-## Status callback
-- `PRINTING`: bridge mulai memproses pekerjaan.
-- `SUCCESS`: byte struk berhasil dikirim melalui Bluetooth socket.
-- `FAILED`: koneksi/pengiriman gagal.
-- `DUPLICATE`: invoice sudah pernah sukses dicetak menurut penyimpanan lokal aplikasi.
-- `REJECTED`: bridge sedang sibuk atau printer belum siap.
-
-Callback dikirim secara sinkron dari worker cetak dan memakai timeout koneksi/baca 5 detik. Jika server callback tidak dapat dijangkau, proses cetak tidak dibatalkan; kegagalan callback dicatat lokal. Belum ada mekanisme retry callback persisten.
-
-## Penting: semantik status dan anti-duplikasi
-- `SUCCESS` bukan bukti bahwa printer secara fisik mengeluarkan kertas. Printer target tidak memberikan konfirmasi sensor melalui implementasi ini.
-- Jika koneksi putus setelah sebagian data terkirim, aplikasi mungkin tidak dapat mengetahui apakah struk tercetak sebagian.
-- Anti-duplikasi berlaku pada perangkat dan maksimum 300 ID sukses terakhir. Menghapus data aplikasi menghapus data ini.
-- Untuk cetak ulang yang disengaja, versi ini belum menyediakan override. Jangan mengganti ID invoice untuk mengakali proteksi karena itu menghilangkan jejak transaksi.
-- Jika callback gagal, status di Web POS tidak akan ter-update otomatis; lihat riwayat lokal Android.
-- `request_id` membedakan percobaan cetak, sedangkan `receipt_id`/`id` mengidentifikasi invoice.
-
-## Keamanan
-- Gunakan HTTPS dan token acak panjang.
-- Jangan menyimpan token produksi di repository publik.
-- Jangan menaruh data kartu pembayaran, password, atau data sensitif lain dalam payload.
-- Endpoint contoh mencatat JSONL ke folder `logs`; atur permission, retensi, dan jangan expose folder log ke publik.
-- Contoh endpoint belum menyimpan ke tabel POS. Implementasikan prepared statement dan idempotensi di database produksi.
+## Batasan yang perlu diketahui
+- Deep link meluncurkan aplikasi dan memulai cetak otomatis, tetapi Android dapat menampilkan dialog izin/pemilihan atau membatasi aktivitas berdasarkan versi browser/OS.
+- Riwayat dan anti-duplikasi disimpan lokal pada perangkat; bukan sinkronisasi server dan dapat hilang jika data aplikasi dihapus.
+- Status SUCCESS berarti byte struk berhasil dikirim melalui socket Bluetooth, bukan bukti sensor printer bahwa kertas benar-benar keluar.
+- Retry koneksi tidak menjamin pemulihan jika printer mati, kertas habis, atau koneksi putus setelah sebagian data terkirim. Untuk kasus itu status dapat FAILED dan perlu pemeriksaan kasir.
+- Encoding CP437 memiliki keterbatasan karakter Indonesia/Unicode; uji simbol dan karakter khusus pada printer target.
+- Tidak ada dukungan USB OTG/LAN pada versi ini.
+- Callback balik ke PHP/browser belum disertakan. Riwayat di aplikasi menjadi sumber status lokal.
+- Kode ini merupakan paket sumber MVP; belum dikompilasi atau diuji fisik oleh pembuat paket pada perangkat Anda. Uji kembali di iQOO 13 + RPP02N sebelum dipakai operasional.
 
 ## Struktur
-- `app/`: aplikasi Android Kotlin.
-- `web-pos-php/receipt-example.php`: contoh payload dan deep link.
-- `web-pos-php/print-callback.php`: contoh endpoint penerima callback.
-
-## Status verifikasi
-Paket ini dibuat sebagai source project. Belum diklaim berhasil compile atau diuji fisik. Jalankan build Android Studio/GitHub Actions dan uji pada iQOO 13 + RPP02N sebelum operasional.
+- `app/` kode Android Kotlin
+- `web-pos-php/` contoh pemanggilan PHP
