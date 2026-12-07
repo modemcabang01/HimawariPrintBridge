@@ -3,6 +3,7 @@ package id.himawari.printbridge
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
+import android.content.Context
 import java.util.UUID
 
 /**
@@ -16,7 +17,7 @@ import java.util.UUID
  *
  * SUCCESS here means bytes were written/flushed to the socket, not paper-output confirmation.
  */
-class BluetoothPrinter {
+class BluetoothPrinter(@Suppress("UNUSED_PARAMETER") context: Context) {
     private val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     companion object {
