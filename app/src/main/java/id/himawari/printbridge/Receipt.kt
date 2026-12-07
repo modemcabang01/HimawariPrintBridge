@@ -2,6 +2,7 @@ package id.himawari.printbridge
 
 import android.net.Uri
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class ReceiptLine(
@@ -27,18 +28,47 @@ data class Receipt(
     val requestId: String = "",
     val callbackToken: String? = null
 ) {
+    fun toJson(): JSONObject {
+        val itemArray = JSONArray()
+        items.forEach { item ->
+            itemArray.put(
+                JSONObject()
+                    .put("name", item.name)
+                    .put("qty", item.qty)
+                    .put("price", item.price)
+                    .put("total", item.total)
+            )
+        }
+        return JSONObject()
+            .put("id", id)
+            .put("store", store)
+            .put("date", date)
+            .put("cashier", cashier)
+            .put("items", itemArray)
+            .put("subtotal", subtotal)
+            .put("discount", discount)
+            .put("tax", tax)
+            .put("grand_total", grandTotal)
+            .put("payment", payment)
+            .put("footer", footer)
+            .put("callback_url", callbackUrl ?: JSONObject.NULL)
+            .put("request_id", requestId)
+            .put("callback_token", callbackToken ?: JSONObject.NULL)
+    }
+
     companion object {
         fun fromDeepLink(uri: Uri): Receipt {
             val raw = uri.getQueryParameter("data")
                 ?: error("Parameter data tidak ada")
-
             val decoded = Base64.decode(
                 raw,
                 Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
             )
-            val obj = JSONObject(String(decoded, Charsets.UTF_8))
-            val array = obj.optJSONArray("items") ?: org.json.JSONArray()
+            return fromJson(JSONObject(String(decoded, Charsets.UTF_8)))
+        }
 
+        fun fromJson(obj: JSONObject): Receipt {
+            val array = obj.optJSONArray("items") ?: JSONArray()
             val lines = (0 until array.length()).map { index ->
                 val item = array.getJSONObject(index)
                 ReceiptLine(

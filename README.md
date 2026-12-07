@@ -1,42 +1,36 @@
-# Himawari Print Bridge v0.3.1 — GitHub Ready
+# Himawari Print Bridge v0.3.2
 
-Android bridge untuk Web POS PHP → Android → Bluetooth Classic SPP → printer thermal 58 mm, termasuk PUTIAN POS58-01 / RPP02N.
+Android bridge: PHP Web POS → Android deep link → Bluetooth Classic SPP → ESC/POS thermal printer.
 
-## Fitur
-- Deep link `himawariprint://print?data=...`
-- Cetak otomatis saat menerima deep link.
-- Printer Bluetooth Classic SPP dan pilihan perangkat paired.
-- ESC/POS 58 mm, 32 kolom.
-- Antrean satu worker dan retry koneksi Bluetooth.
-- Anti-cetak-ganda berdasarkan ID transaksi (maksimum 300 ID terakhir).
-- Riwayat lokal 100 pekerjaan: SUCCESS / FAILED / DUPLICATE.
-- Callback HTTP POST opsional ke server PHP untuk status PRINTING / SUCCESS / FAILED / DUPLICATE.
-- Tombol cetak tes dan muat ulang printer.
+Target printer tested by project owner on v0.3.1: PUTIAN POS58-01 / RPP02N, 58 mm.
 
-## Upload ke GitHub
-1. Unduh ZIP ini dan ekstrak.
-2. Buka repository `HimawariPrintBridge` di GitHub.
-3. Upload **isi folder hasil ekstrak** ke root repository (bukan folder pembungkus).
-4. Pastikan `.github/workflows/android.yml` berada di root.
-5. Commit perubahan.
-6. Buka Actions → Android APK → Run workflow.
-7. Unduh artifact `HimawariPrintBridge-debug`.
+## v0.3.2 changes
+- Adds manual reprint of the most recent successful receipt with confirmation.
+- Adds in-memory sequential print queue for incoming jobs while the app process is alive.
+- Prevents the same receipt ID from being queued twice or printed twice automatically.
+- Persists the most recently successful receipt for manual reprint after app restart.
+- Sends callback events PRINTING, SUCCESS, FAILED, and DUPLICATE when callback_url is included.
+- Logs callback failures separately without cancelling local printing.
+- Keeps the ESC/POS encoder and PHP deep-link payload structure compatible with v0.3.1.
 
-Workflow memakai JDK 17 dan Gradle 8.9.
+## Build using GitHub Actions
+1. Extract this ZIP.
+2. Upload the contents directly to the repository root, including `.github` and `app`.
+3. Commit changes.
+4. Open Actions → Android APK → Run workflow.
+5. Download artifact `HimawariPrintBridge-debug`.
 
-## Format deep link
-PHP membuat JSON, encode Base64 URL-safe tanpa padding, lalu membuka:
+Build configuration: JDK 17, Gradle 8.9, Android Gradle Plugin 8.7.3, Kotlin 2.0.21.
 
-`himawariprint://print?data=BASE64_URL_SAFE`
-
-Contoh payload:
+## PHP payload
+The app expects Base64 URL-safe JSON in `himawariprint://print?data=...`.
 
 ```json
 {
   "id": "INV-2026-0001",
   "request_id": "REQ-2026-0001",
   "store": "TOKO HIMAWARI",
-  "date": "07-12-2026 10:30",
+  "date": "08-12-2026 10:30",
   "cashier": "Kasir 01",
   "items": [
     {"name": "Produk A", "qty": "2", "price": "5.000", "total": "10.000"}
@@ -52,19 +46,15 @@ Contoh payload:
 }
 ```
 
-`callback_url`, `request_id`, dan `callback_token` bersifat opsional. Callback memakai header `X-Bridge-Token`. Gunakan HTTPS untuk produksi dan validasi token di server. Callback dilakukan pada worker cetak; jika callback gagal, proses cetak lokal tetap berjalan.
+Callback fields are optional. Callback requests use `Content-Type: application/json` and optional `X-Bridge-Token`. Use HTTPS in production.
 
-## Catatan operasional
-- Pair printer terlebih dahulu melalui Pengaturan Bluetooth Android.
-- Pada Android 12+, izinkan akses perangkat Bluetooth saat diminta.
-- `SUCCESS` berarti byte struk berhasil dikirim melalui socket Bluetooth, bukan konfirmasi sensor bahwa kertas benar-benar keluar.
-- Riwayat dan anti-duplikasi tersimpan lokal pada perangkat; menghapus data aplikasi akan menghapusnya.
-- Jangan gunakan HTTP cleartext untuk produksi. Konfigurasikan callback HTTPS.
-- Versi ini belum mendukung USB OTG atau printer LAN.
-- Encoding CP437 memiliki keterbatasan untuk karakter Unicode tertentu. Uji nama produk dan simbol pada printer target.
-- Belum dikompilasi atau diuji fisik dalam sesi pembuatan paket ini. Jalankan GitHub Actions sebelum instalasi operasional.
-
-## Struktur
-- `app/` kode Android Kotlin
-- `.github/workflows/android.yml` build APK otomatis
-- `web-pos-php/` contoh PHP untuk deep link
+## Important behavior and limitations
+- The print queue is in-memory and is lost if Android kills the app before queued jobs finish. It is not a durable offline queue.
+- Queue processing is sequential while the activity process is alive.
+- Anti-duplicate IDs and last receipt are stored locally. Clearing app data removes them.
+- Manual reprint is available for the latest successful receipt only.
+- SUCCESS means bytes were written/flushed through the Bluetooth socket; it does not confirm physical paper output.
+- Callback errors are logged as CALLBACK_FAILED; they do not cancel printing. Callback is synchronous in the print worker with 5-second connection/read timeouts.
+- The app only lists already-paired Bluetooth devices.
+- No USB or LAN printing in this version.
+- This source ZIP has not been compiled or physically tested by the assistant. Build with GitHub Actions and test on the target phone/printer before operational use.
