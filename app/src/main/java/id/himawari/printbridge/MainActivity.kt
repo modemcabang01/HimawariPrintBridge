@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         busy=true; status.text="Menghubungkan dan mencetak ${r.id}..."
         worker.execute {
             try {
-                printer.send(d, EscPos.encode(r))
+                printer.send(d, EscPosEncoder.encode(r))
                 store.markPrinted(r.id); store.addHistory(r.id,"SUCCESS","Terkirim ke ${d.name ?: d.address}")
                 runOnUiThread { busy=false; status.text="Cetak berhasil: ${r.id}"; history.text=store.historyText() }
             } catch(e: Exception) {
