@@ -1,20 +1,30 @@
-# Himawari Print Bridge v0.2.1
+# Himawari Print Bridge v0.3.0
+MVP Android Bluetooth Classic SPP receipt bridge for PUTIAN POS58-01 / RPP02N, 58 mm.
 
-MVP Bluetooth Classic SPP untuk PUTIAN POS58-01, nama perangkat RPP02N.
+## New in v0.3.0
+- Receives receipt JSON through `himawariprint://print`.
+- Manual and auto invocation from PHP/JavaScript.
+- ESC/POS receipt formatter; 32-column text layout.
+- Remembers selected paired printer.
+- GitHub Actions APK build.
 
-## Build otomatis
-1. Upload seluruh isi folder ini ke repository GitHub pada branch `main`.
-2. Buka Actions dan jalankan `Build Himawari Print Bridge APK`.
-3. Setelah sukses, unduh artifact `HimawariPrintBridge-debug`.
-4. Ekstrak untuk memperoleh `app-debug.apk`.
+## Build
+Upload all contents of this folder to the root of your GitHub repository, branch `main`.
+Open Actions, run Build Himawari Print Bridge APK, and download artifact
+`HimawariPrintBridge-v0.3.0-debug`.
 
-## Uji printer
-1. Pair RPP02N dari Settings > Bluetooth Android.
-2. Buka aplikasi.
-3. Tekan Muat Ulang Perangkat.
-4. Pilih RPP02N lalu tekan Test Print Bluetooth.
+## Test on iQOO 13
+1. Install APK and pair RPP02N in Android Bluetooth settings.
+2. Open the app, grant Bluetooth/Nearby devices permission, choose RPP02N.
+3. Test Print once.
+4. Serve `web-pos-php/receipt-example.php` from a PHP server.
+5. Open it in Chrome on the same phone and tap Cetak Struk.
 
-## Catatan
-Versi ini adalah MVP pengujian Bluetooth SPP dan contoh ESC/POS, bukan build produksi.
-USB OTG, renderer transaksi Web POS, auto-print, dan signing release belum tersedia.
-Jika SPP UUID standar tidak cocok dengan firmware printer, koneksi perlu dianalisis dari unit fisik.
+## Limitations
+This is an MVP and still requires a real build and physical printer test.
+The deep link launches the Android app; Android/browser may show a chooser or confirmation.
+It does not guarantee silent background printing or return a print-success callback to PHP.
+Text is transliterated to basic ASCII; unsupported characters print as `?`.
+58 mm layout is 32 columns; actual printer font width can differ.
+USB OTG, LAN, QR/barcode, release signing, and print queue are not included.
+Only call auto-print after the PHP backend has committed the sale successfully.
