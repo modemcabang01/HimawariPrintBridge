@@ -1,9 +1,20 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-android {
- namespace = "id.himawari.printbridge"
- compileSdk = 35
- defaultConfig { applicationId = "id.himawari.printbridge"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "0.3.0" }
- compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
- kotlinOptions { jvmTarget = "17" }
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
-dependencies { implementation("androidx.core:core-ktx:1.15.0") }
+android {
+    namespace = "id.himawari.printbridge"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "id.himawari.printbridge"
+        minSdk = 23
+        targetSdk = 35
+        versionCode = 32
+        versionName = "0.3.2"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}

@@ -1,37 +1,37 @@
 <?php
-// Demo only: replace this data with a receipt returned by your POS backend.
+// Demo endpoint: /receipt-example.php?auto=1
+// Ganti callback_url dengan URL endpoint PHP yang dapat dijangkau Android.
 $receipt = [
- "version"=>1, "type"=>"receipt",
- "store"=>["name"=>"HIMAWARI MART","address"=>"Gorontalo"],
- "transaction"=>["number"=>"INV-000123","date"=>date("d-m-Y H:i"),"cashier"=>"KASIR 01"],
- "items"=>[
-  ["name"=>"KOPI ABC","qty"=>2,"price"=>5000,"total"=>10000],
-  ["name"=>"GULA PASIR","qty"=>1,"price"=>18000,"total"=>18000]
- ],
- "subtotal"=>28000,"discount"=>0,"tax"=>0,"total"=>28000,
- "payment_method"=>"Tunai","payment"=>50000,"change"=>22000,
- "footer"=>"Terima kasih sudah berbelanja"
+    'id' => 'INV-2026-000123',
+    'request_id' => bin2hex(random_bytes(16)),
+    'store' => 'TOKO HIMAWARI',
+    'date' => date('d-m-Y H:i'),
+    'cashier' => 'Kasir 01',
+    'items' => [
+        ['name' => 'Air Mineral 600ml', 'qty' => '2', 'price' => '3.000', 'total' => '6.000'],
+        ['name' => 'Roti Cokelat', 'qty' => '1', 'price' => '5.000', 'total' => '5.000'],
+    ],
+    'subtotal' => '11.000',
+    'discount' => '0',
+    'tax' => '0',
+    'grand_total' => '11.000',
+    'payment' => 'Tunai',
+    'footer' => 'Terima kasih sudah berbelanja',
+    'callback_url' => 'https://pos.example.com/api/print-callback.php',
+    'callback_token' => 'GANTI_DENGAN_TOKEN_RAHASIA'
 ];
+
+$json = json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$b64 = rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
+$deepLink = 'himawariprint://print?data=' . rawurlencode($b64);
 ?>
-<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Demo Himawari Web POS</title>
-<style>body{font:16px Arial;max-width:540px;margin:28px auto;padding:16px}button{padding:14px;margin:5px;font-size:16px}pre{white-space:pre-wrap;background:#eee;padding:12px}</style></head>
-<body><h2>Demo Web POS</h2><p>Invoice: <?= htmlspecialchars($receipt["transaction"]["number"]) ?></p>
-<button id="manual">Cetak Struk</button><button id="auto">Simulasikan transaksi selesai (auto)</button><p id="status">Siap.</p><pre id="preview"></pre>
-<script>
-const receipt = <?= json_encode($receipt, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES) ?>;
-function toBase64UrlUtf8(obj){
- const bytes=new TextEncoder().encode(JSON.stringify(obj));let bin="";
- bytes.forEach(b=>bin+=String.fromCharCode(b));
- return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-}
-function sendToHimawariPrintBridge(data){
- const payload=toBase64UrlUtf8(data);
- document.getElementById("status").textContent="Membuka Himawari Print Bridge...";
- location.href="himawariprint://print?v=1&payload="+payload;
-}
-document.getElementById("manual").onclick=()=>sendToHimawariPrintBridge(receipt);
-document.getElementById("auto").onclick=()=>sendToHimawariPrintBridge(receipt);
-document.getElementById("preview").textContent=JSON.stringify(receipt,null,2);
-// Production: after successful server-side transaction commit, call sendToHimawariPrintBridge(receipt).
-</script></body></html>
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Uji Himawari Print Bridge</title></head>
+<body>
+    <a href="<?= htmlspecialchars($deepLink, ENT_QUOTES, 'UTF-8') ?>">Cetak struk</a>
+    <?php if (($_GET['auto'] ?? '') === '1'): ?>
+    <script>window.location.href = <?= json_encode($deepLink) ?>;</script>
+    <?php endif; ?>
+</body>
+</html>
