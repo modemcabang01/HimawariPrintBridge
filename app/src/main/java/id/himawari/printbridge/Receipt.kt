@@ -1,5 +1,6 @@
 package id.himawari.printbridge
 
+import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
 
@@ -21,20 +22,21 @@ data class Receipt(
     val tax: String,
     val grandTotal: String,
     val payment: String,
-    val footer: String
+    val footer: String,
+    val callbackUrl: String? = null,
+    val requestId: String = "",
+    val callbackToken: String? = null
 ) {
     companion object {
-        fun fromDeepLink(uri: android.net.Uri): Receipt {
+        fun fromDeepLink(uri: Uri): Receipt {
             val raw = uri.getQueryParameter("data")
                 ?: error("Parameter data tidak ada")
-            val json = String(
-                Base64.decode(
-                    raw,
-                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-                ),
-                Charsets.UTF_8
+
+            val decoded = Base64.decode(
+                raw,
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
             )
-            val obj = JSONObject(json)
+            val obj = JSONObject(String(decoded, Charsets.UTF_8))
             val array = obj.optJSONArray("items") ?: org.json.JSONArray()
 
             val lines = (0 until array.length()).map { index ->
@@ -47,8 +49,14 @@ data class Receipt(
                 )
             }
 
+            fun optionalString(key: String): String? {
+                if (!obj.has(key) || obj.isNull(key)) return null
+                return obj.optString(key).takeIf { it.isNotBlank() }
+            }
+
+            val receiptId = obj.optString("id")
             return Receipt(
-                id = obj.optString("id"),
+                id = receiptId,
                 store = obj.optString("store", "TOKO"),
                 date = obj.optString("date"),
                 cashier = obj.optString("cashier"),
@@ -58,7 +66,10 @@ data class Receipt(
                 tax = obj.optString("tax"),
                 grandTotal = obj.optString("grand_total"),
                 payment = obj.optString("payment"),
-                footer = obj.optString("footer", "Terima kasih")
+                footer = obj.optString("footer", "Terima kasih"),
+                callbackUrl = optionalString("callback_url"),
+                requestId = optionalString("request_id") ?: receiptId,
+                callbackToken = optionalString("callback_token")
             )
         }
     }

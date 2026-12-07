@@ -5,18 +5,18 @@ import java.nio.charset.Charset
 import java.util.Locale
 
 /**
- * ESC/POS encoder untuk Receipt v0.3.1.
- * Semua nominal dipertahankan sebagai String agar cocok dengan payload JSON PHP.
+ * ESC/POS 58 mm encoder (32 kolom).
+ * Nilai harga tetap String mengikuti payload JSON dari Web POS.
  */
 object EscPosEncoder {
     private const val WIDTH = 32
-    private val charset: Charset = Charset.forName("CP437")
+    private val printerCharset: Charset = Charset.forName("CP437")
 
     fun encode(receipt: Receipt): ByteArray {
-        val out = ByteArrayOutputStream()
+        val output = ByteArrayOutputStream()
 
         fun command(vararg values: Int) {
-            values.forEach { out.write(it and 0xFF) }
+            values.forEach { output.write(it and 0xFF) }
         }
 
         fun clean(value: String): String =
@@ -26,9 +26,8 @@ object EscPosEncoder {
                 .replace("é", "e")
 
         fun line(value: String = "") {
-            val bytes = clean(value).toByteArray(charset)
-            out.write(bytes)
-            command(10)
+            output.write(clean(value).toByteArray(printerCharset))
+            command(0x0A)
         }
 
         fun wrap(value: String) {
@@ -63,8 +62,7 @@ object EscPosEncoder {
 
         receipt.items.forEach { item ->
             wrap(item.name)
-            val quantityAndPrice = "${item.qty} x ${item.price}"
-            pair(quantityAndPrice, item.total)
+            pair("${item.qty} x ${item.price}", item.total)
         }
 
         line("-".repeat(WIDTH))
@@ -90,7 +88,7 @@ object EscPosEncoder {
         line()
         command(0x1B, 0x61, 0x00)
 
-        // Feed paper only. Do not issue cutter command for printers without cutter.
-        return out.toByteArray()
+        // Feed kertas saja; tidak mengirim perintah cutter.
+        return output.toByteArray()
     }
 }
