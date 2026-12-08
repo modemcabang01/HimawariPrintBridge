@@ -34,6 +34,7 @@ class MainActivity : Activity() {
         printer = BluetoothPrinter(this)
         store = PrintStore(this)
         store.recoverInterruptedJobs()
+        if (store.hasPendingCallbacks()) CallbackRetryScheduler.enqueue(this)
         buildUi()
         activityReady = true
         requestBtPermission()
@@ -49,7 +50,7 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
-        root.addView(TextView(this).apply { text = "Himawari Print Bridge 0.4.0"; textSize = 22f })
+        root.addView(TextView(this).apply { text = "Himawari Print Bridge 0.4.1"; textSize = 22f })
         status = TextView(this).apply { text = "Memulihkan antrean cetak..."; textSize = 16f }
         root.addView(status)
         spinner = Spinner(this)
@@ -211,8 +212,16 @@ class MainActivity : Activity() {
     }
 
     private fun postCallbackSafely(receipt: Receipt, state: String, detail: String, printerName: String?) {
-        try { CallbackClient.post(receipt, state, detail, printerName) }
-        catch (error: Exception) { store.addDiagnostic(receipt.id, "CALLBACK_FAILED", error.message ?: "Callback gagal") }
+        if (receipt.callbackUrl.isNullOrBlank()) {
+            store.addDiagnostic(receipt.id, "CALLBACK_SKIPPED", "callback_url tidak dikonfigurasi")
+            return
+        }
+        try {
+            store.enqueueCallback(receipt, state, detail, printerName)
+            CallbackRetryScheduler.enqueue(applicationContext)
+        } catch (error: Exception) {
+            store.addDiagnostic(receipt.id, "CALLBACK_QUEUE_ERROR", error.message ?: "Gagal menyimpan callback lokal")
+        }
     }
 
     private fun printTest() {

@@ -8,7 +8,16 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.util.UUID
 
- data class StoredPrintJob(
+ data class PendingCallback(
+    val callbackId: String,
+    val receipt: Receipt,
+    val status: String,
+    val detail: String,
+    val printer: String?,
+    val attempts: Int
+)
+
+data class StoredPrintJob(
     val jobId: String,
     val receipt: Receipt,
     val status: String,
@@ -17,7 +26,7 @@ import java.util.UUID
     val parentJobId: String?
 )
 
-class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db", null, 1) {
+class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db", null, 2) {
     private val prefs = ctx.getSharedPreferences("printbridge", Context.MODE_PRIVATE)
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -56,9 +65,30 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
                 at INTEGER NOT NULL
             )
         """.trimIndent())
+        createCallbackOutbox(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createCallbackOutbox(db)
+    }
+
+    private fun createCallbackOutbox(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS callback_outbox (
+                callback_id TEXT PRIMARY KEY,
+                receipt_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                printer TEXT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                delivered_at INTEGER NULL
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_callback_outbox_pending ON callback_outbox(delivered_at, created_at)")
+    }
 
     @Synchronized
     fun recoverInterruptedJobs() {
@@ -166,6 +196,82 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
     }
 
     @Synchronized
+    fun enqueueCallback(receipt: Receipt, status: String, detail: String, printer: String?): String {
+        val db = writableDatabase
+        val callbackId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("callback_id", callbackId)
+            put("receipt_json", receipt.toJson().toString())
+            put("status", status)
+            put("detail", detail.take(500))
+            if (printer == null) putNull("printer") else put("printer", printer)
+            put("created_at", now)
+            put("updated_at", now)
+            put("attempts", 0)
+            put("last_error", "")
+        }
+        db.insertOrThrow("callback_outbox", null, values)
+        addEvent(db, null, receipt.id, "CALLBACK_QUEUED", "$status • callback disimpan untuk pengiriman", now)
+        return callbackId
+    }
+
+    @Synchronized
+    fun pendingCallbacks(limit: Int = 50): List<PendingCallback> {
+        val c = readableDatabase.rawQuery(
+            "SELECT callback_id, receipt_json, status, detail, printer, attempts FROM callback_outbox WHERE delivered_at IS NULL ORDER BY created_at ASC LIMIT ?",
+            arrayOf(limit.toString())
+        )
+        return c.use { cur ->
+            buildList {
+                while (cur.moveToNext()) add(PendingCallback(
+                    cur.getString(0), Receipt.fromJson(JSONObject(cur.getString(1))),
+                    cur.getString(2), cur.getString(3),
+                    if (cur.isNull(4)) null else cur.getString(4), cur.getInt(5)
+                ))
+            }
+        }
+    }
+
+    @Synchronized
+    fun markCallbackDelivered(callback: PendingCallback) {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("delivered_at", now)
+            put("updated_at", now)
+            put("last_error", "")
+        }
+        writableDatabase.update("callback_outbox", values, "callback_id=? AND delivered_at IS NULL", arrayOf(callback.callbackId))
+        addDiagnostic(callback.receipt.id, "CALLBACK_SENT", "${callback.status} • callback diterima server (event ${callback.callbackId})")
+    }
+
+    @Synchronized
+    fun markCallbackFailed(callback: PendingCallback, error: String) {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("attempts", callback.attempts + 1)
+            put("updated_at", now)
+            put("last_error", error.take(500))
+        }
+        writableDatabase.update("callback_outbox", values, "callback_id=? AND delivered_at IS NULL", arrayOf(callback.callbackId))
+        addDiagnostic(callback.receipt.id, "CALLBACK_FAILED", "${callback.status} • percobaan ${callback.attempts + 1}: ${error.take(300)}")
+    }
+
+    @Synchronized
+    fun hasPendingCallbacks(): Boolean {
+        val c = readableDatabase.rawQuery("SELECT 1 FROM callback_outbox WHERE delivered_at IS NULL LIMIT 1", null)
+        return c.use { it.moveToFirst() }
+    }
+
+    @Synchronized
+    fun callbackQueueSummary(): String {
+        val c = readableDatabase.rawQuery(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN delivered_at IS NULL THEN 1 ELSE 0 END),0) FROM callback_outbox", null
+        )
+        return c.use { if (it.moveToFirst()) "Callback tersimpan: ${it.getInt(1)} pending dari ${it.getInt(0)} event" else "Callback queue kosong" }
+    }
+
+    @Synchronized
     fun reviewJobs(): List<StoredPrintJob> {
         val c = readableDatabase.rawQuery(
             "SELECT job_id, receipt_json, status, detail, attempts, parent_job_id FROM print_jobs WHERE status IN ('FAILED','PARTIAL','UNKNOWN') ORDER BY updated_at DESC",
@@ -207,6 +313,7 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
         return c.use { cur ->
             val lines = mutableListOf<String>()
             while (cur.moveToNext()) lines += "${cur.getString(0)} • ${cur.getString(1)} • ${cur.getString(2)}"
+            lines.add(0, callbackQueueSummary())
             lines.joinToString("\n")
         }
     }

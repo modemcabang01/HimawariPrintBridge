@@ -1,4 +1,4 @@
-# Himawari Print Bridge v0.4.0 — Persistent Print Queue (Development Build)
+# Himawari Print Bridge v0.4.1 — Persistent Print Queue (Development Build)
 
 ## Tujuan
 Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh database Firebird 5. Android mengirim event ke PHP; PHP menyimpan event pada file SQLite terpisah.
@@ -12,6 +12,7 @@ Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh data
 ## Isi
 - `print-callback.php`: menerima POST JSON, validasi token, simpan event ke SQLite. Daftar status mencakup PARTIAL dan UNKNOWN.
 - `print-status.php`: membaca event terbaru berdasarkan receipt_id.
+- `health.php`: pemeriksaan server, PDO_SQLITE, dan config.php.
 - `config.example.php`: lokasi SQLite dan token.
 - `sqlite-schema.sql`: struktur tabel SQLite.
 - `receipt-example.php`: contoh deep link dengan callback.
@@ -24,13 +25,10 @@ Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh data
 - Koneksi Bluetooth yang gagal sebelum pengiriman data dapat mencoba fallback SPP; error setelah penulisan dimulai tidak otomatis mengirim ulang melalui fallback untuk menghindari duplikasi.
 
 ## Persiapan server
-PHP memerlukan ekstensi:
-- `pdo_sqlite`
-- `sqlite3` (biasanya terpasang bersama PDO_SQLITE)
-- `mbstring` (digunakan untuk pemotongan teks multibyte)
+PHP memerlukan driver `pdo_sqlite`. Ekstensi `sqlite3` PHP terpisah tidak wajib karena endpoint menggunakan PDO. `mbstring` opsional; endpoint memiliki fallback `substr` jika ekstensi tersebut tidak tersedia.
 
 Periksa:
-`php -m`
+`php -r "var_export(PDO::getAvailableDrivers());"`
 
 ## Instalasi
 1. Ekstrak folder `web-pos-php` ke server PHP.
@@ -62,7 +60,7 @@ Header wajib:
 - `SUCCESS` berarti data struk berhasil ditulis/flush melalui Bluetooth socket, bukan konfirmasi sensor kertas.
 - Antrean v0.4.0 disimpan lokal di SQLite Android. Namun, ini masih menggunakan Activity sebagai penggerak antrean; Foreground Service/background operation penuh belum termasuk versi ini.
 - Status SUCCESS tetap hanya berarti data berhasil ditulis/flush melalui Bluetooth, bukan konfirmasi sensor kertas.
-- Retry callback otomatis ketika server kembali online belum termasuk versi ini; kegagalan callback dicatat lokal sebagai CALLBACK_FAILED.
+- Pada v0.4.1, callback gagal disimpan ke outbox SQLite Android dan dicoba ulang otomatis menggunakan WorkManager. Retry tidak mengulangi pencetakan.
 - File database SQLite adalah data lokal uji; jangan letakkan dalam folder publik yang dapat diunduh langsung. Idealnya simpan di luar document root atau blok akses HTTP ke folder `data`.
 - Source ZIP belum dikompilasi/diuji fisik oleh assistant.
 
@@ -77,3 +75,25 @@ Header wajib:
 
 ## Pengujian build
 Source ini disiapkan untuk GitHub Actions. Build APK belum dijalankan/ diverifikasi dalam lingkungan penyusunan ZIP ini. Jalankan workflow GitHub Actions dan kirim log jika gagal.
+
+
+## v0.4.1 — Persistent Callback Retry
+
+- Callback status events are first saved to a local Android SQLite outbox. Printing is not blocked by callback network errors.
+- WorkManager sends pending callbacks when Android reports network connectivity and retries failed work with a 60-second linear backoff. Android may defer background work due to battery optimization; 60 seconds is a retry target, not an exact real-time guarantee.
+- Pending callback events survive app process death and device reboot through the local SQLite outbox and WorkManager's persisted work. A boot receiver re-enqueues pending callbacks after reboot, and the app also schedules pending callbacks when opened.
+- Every callback has a unique callback_id. The PHP endpoint stores it with a unique index and treats repeated delivery of the same callback_id as an idempotent success.
+- Callback retry never reprints a receipt.
+- Existing v0.4.0 Android database is upgraded from schema version 1 to 2 without deleting print jobs/history.
+- PHP callback endpoint migrates an existing SQLite print_events table by adding callback_id when missing.
+
+### Build
+Build with GitHub Actions. WorkManager dependency is androidx.work:work-runtime-ktx:2.10.0. This source package has not yet been compiled on the user's GitHub runner or tested on the physical iQOO 13/RPP02N; verify the workflow before installing.
+
+
+## Catatan revisi paket 08-12-2026
+- Folder proyek di dalam ZIP: `v0.4.1_01`.
+- Callback PHP pada `frankenphp-server-patch/public/print-callback.php` membaca `config.php` di direktori induk folder `public/`.
+- Migrasi SQLite mempertahankan tabel dan data v0.3.4, termasuk kolom lama yang NOT NULL.
+- `print-status.php` kompatibel dengan skema lama maupun skema baru.
+- Receiver BOOT_COMPLETED diekspor agar broadcast sistem Android dapat diterima; Android tetap dapat menunda pekerjaan latar belakang karena optimasi baterai.

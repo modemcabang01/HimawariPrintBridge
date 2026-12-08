@@ -1,0 +1,14 @@
+HIMAWARI PRINT BRIDGE v0.4.1
+Persistent Callback Retry
+
+- Added Android SQLite callback_outbox table.
+- Every callback is stored locally before network delivery.
+- Added WorkManager retry worker with connected-network constraint and 60-second linear backoff.
+- Pending callbacks survive app process death/restart; WorkManager persists scheduled work across reboot, and a boot receiver re-enqueues if pending outbox rows remain. Android battery policies can defer execution.
+- Added callback_id for idempotent server-side delivery.
+- PHP endpoint upgrades existing print_events table safely and ignores duplicate callback_id deliveries.
+- Callback failures do not cancel or repeat Bluetooth printing.
+- Existing print queue and manual retry flow retained.
+
+Version code: 41
+Version name: 0.4.1
