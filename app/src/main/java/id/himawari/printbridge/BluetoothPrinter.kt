@@ -6,20 +6,11 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import java.util.UUID
 
-/**
- * Bluetooth Classic SPP sender.
- *
- * Important for small thermal printers:
- * - Open one RFCOMM socket per receipt.
- * - Write and flush the complete ESC/POS byte array.
- * - Keep the socket open briefly so the printer can consume its receive buffer.
- * - Close the socket only after the settling interval.
- *
- * SUCCESS here means bytes were written/flushed to the socket, not paper-output confirmation.
- */
+class BluetoothPrintException(val printStatus: String, message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** SUCCESS means bytes were written/flushed to RFCOMM, not paper-output confirmation. */
 class BluetoothPrinter(@Suppress("UNUSED_PARAMETER") context: Context) {
     private val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-
     companion object {
         private const val AFTER_CONNECT_DELAY_MS = 250L
         private const val AFTER_FLUSH_DELAY_MS = 1400L
@@ -29,74 +20,52 @@ class BluetoothPrinter(@Suppress("UNUSED_PARAMETER") context: Context) {
     @Suppress("MissingPermission")
     fun pairedDevices(): List<BluetoothDevice> {
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return emptyList()
-        return adapter.bondedDevices
-            ?.toList()
-            ?.sortedBy { it.name ?: it.address }
-            ?: emptyList()
+        return adapter.bondedDevices?.toList()?.sortedBy { it.name ?: it.address } ?: emptyList()
     }
 
     @Suppress("MissingPermission")
     fun send(device: BluetoothDevice, bytes: ByteArray) {
         require(bytes.isNotEmpty()) { "Data struk kosong" }
-
-        var lastError: Exception? = null
-
-        // First try the standard SPP UUID.
         try {
             sendUsingSocket(device.createRfcommSocketToServiceRecord(spp), bytes)
             return
-        } catch (error: Exception) {
-            lastError = error
+        } catch (error: BluetoothPrintException) {
+            if (error.printStatus != "FAILED") throw error
+        } catch (_: Exception) {
+            // Standard SPP connection could not be established; try fallback channel.
         }
 
-        // Fallback channel 1 is used only if the standard socket attempt failed.
         try {
-            val method = device.javaClass.getMethod(
-                "createRfcommSocket",
-                Int::class.javaPrimitiveType
-            )
+            val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
             val fallback = method.invoke(device, 1) as BluetoothSocket
             sendUsingSocket(fallback, bytes)
-            return
+        } catch (error: BluetoothPrintException) {
+            throw error
         } catch (error: Exception) {
-            lastError = error
+            try { Thread.sleep(BETWEEN_ATTEMPTS_DELAY_MS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            throw BluetoothPrintException("FAILED", error.message ?: "Koneksi Bluetooth gagal", error)
         }
-
-        try {
-            Thread.sleep(BETWEEN_ATTEMPTS_DELAY_MS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw IllegalStateException("Proses Bluetooth dibatalkan")
-        }
-
-        throw lastError ?: IllegalStateException("Koneksi Bluetooth gagal")
     }
 
     @Suppress("MissingPermission")
     private fun sendUsingSocket(socket: BluetoothSocket, bytes: ByteArray) {
-        var connected = false
+        var writeStarted = false
         try {
             socket.connect()
-            connected = true
-
             Thread.sleep(AFTER_CONNECT_DELAY_MS)
-
+            writeStarted = true
             val stream = socket.outputStream
             stream.write(bytes)
             stream.flush()
-
-            // Do not close the output stream immediately; some printer buffers
-            // need a short interval after flush before RFCOMM disconnect.
+            // Keep RFCOMM open briefly after flush; close only the socket below.
             Thread.sleep(AFTER_FLUSH_DELAY_MS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw IllegalStateException("Pengiriman Bluetooth dibatalkan", error)
+            throw BluetoothPrintException(if (writeStarted) "UNKNOWN" else "FAILED", "Pengiriman Bluetooth terhenti: ${error.message}", error)
+        } catch (error: Exception) {
+            throw BluetoothPrintException(if (writeStarted) "PARTIAL" else "FAILED", error.message ?: "Koneksi Bluetooth gagal", error)
         } finally {
-            try {
-                if (connected || socket.isConnected) socket.close()
-                else socket.close()
-            } catch (_: Exception) {
-            }
+            try { socket.close() } catch (_: Exception) { }
         }
     }
 }

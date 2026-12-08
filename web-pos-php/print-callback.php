@@ -42,7 +42,7 @@ $detail = trim((string)($data['detail'] ?? ''));
 $printer = trim((string)($data['printer'] ?? ''));
 $occurredAt = trim((string)($data['occurred_at'] ?? ''));
 
-$allowed = ['QUEUED', 'PRINTING', 'SUCCESS', 'FAILED', 'DUPLICATE'];
+$allowed = ['QUEUED', 'PRINTING', 'SUCCESS', 'FAILED', 'PARTIAL', 'UNKNOWN', 'DUPLICATE', 'RETRY_QUEUED'];
 if ($event !== 'print.status' || $receiptId === '' || !in_array($status, $allowed, true)) {
     respond(422, ['ok' => false, 'error' => 'invalid_callback_fields']);
 }

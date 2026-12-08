@@ -1,4 +1,4 @@
-# Himawari Print Bridge v0.3.4 — SQLite Test Edition
+# Himawari Print Bridge v0.4.0 — Persistent Print Queue (Development Build)
 
 ## Tujuan
 Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh database Firebird 5. Android mengirim event ke PHP; PHP menyimpan event pada file SQLite terpisah.
@@ -10,12 +10,18 @@ Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh data
 - Gunakan ini untuk uji integrasi. Setelah lulus, baru rencanakan migrasi callback ke Firebird.
 
 ## Isi
-- `print-callback.php`: menerima POST JSON, validasi token, simpan event ke SQLite.
+- `print-callback.php`: menerima POST JSON, validasi token, simpan event ke SQLite. Daftar status mencakup PARTIAL dan UNKNOWN.
 - `print-status.php`: membaca event terbaru berdasarkan receipt_id.
 - `config.example.php`: lokasi SQLite dan token.
 - `sqlite-schema.sql`: struktur tabel SQLite.
 - `receipt-example.php`: contoh deep link dengan callback.
-- Android source: callback event QUEUED, PRINTING, SUCCESS, FAILED, DUPLICATE.
+- Android source: callback event QUEUED, PRINTING, SUCCESS, FAILED, PARTIAL, UNKNOWN, DUPLICATE.
+- Antrean cetak persisten lokal menggunakan SQLite Android.
+- Pekerjaan yang masih QUEUED dapat dipulihkan setelah aplikasi dibuka kembali.
+- Pekerjaan yang tertinggal dalam status PRINTING saat aplikasi berhenti diubah menjadi UNKNOWN dan tidak dicetak ulang otomatis.
+- Pekerjaan FAILED/PARTIAL/UNKNOWN dapat ditinjau dan dicetak ulang hanya setelah konfirmasi pengguna.
+- Setiap percobaan cetak ulang dibuat sebagai Job ID baru; riwayat pekerjaan sebelumnya dipertahankan.
+- Koneksi Bluetooth yang gagal sebelum pengiriman data dapat mencoba fallback SPP; error setelah penulisan dimulai tidak otomatis mengirim ulang melalui fallback untuk menghindari duplikasi.
 
 ## Persiapan server
 PHP memerlukan ekstensi:
@@ -54,6 +60,20 @@ Header wajib:
 ## Catatan
 - Callback failure tidak membatalkan cetak lokal; periksa riwayat aplikasi dan log PHP jika event tidak masuk.
 - `SUCCESS` berarti data struk berhasil ditulis/flush melalui Bluetooth socket, bukan konfirmasi sensor kertas.
-- Antrean Android masih in-memory.
+- Antrean v0.4.0 disimpan lokal di SQLite Android. Namun, ini masih menggunakan Activity sebagai penggerak antrean; Foreground Service/background operation penuh belum termasuk versi ini.
+- Status SUCCESS tetap hanya berarti data berhasil ditulis/flush melalui Bluetooth, bukan konfirmasi sensor kertas.
+- Retry callback otomatis ketika server kembali online belum termasuk versi ini; kegagalan callback dicatat lokal sebagai CALLBACK_FAILED.
 - File database SQLite adalah data lokal uji; jangan letakkan dalam folder publik yang dapat diunduh langsung. Idealnya simpan di luar document root atau blok akses HTTP ke folder `data`.
 - Source ZIP belum dikompilasi/diuji fisik oleh assistant.
+
+
+## Perubahan v0.4.0
+- PrintStore dipindahkan dari SharedPreferences untuk antrean/riwayat ke SQLite lokal Android (`himawari_print_jobs.db`).
+- Job ID unik dibuat untuk setiap percobaan cetak.
+- Saat startup, pekerjaan PRINTING yang tertinggal ditandai UNKNOWN; tidak ada retry otomatis.
+- Menu `Tinjau pekerjaan bermasalah` menampilkan FAILED/PARTIAL/UNKNOWN.
+- Cetak ulang memerlukan konfirmasi dan membuat job baru.
+- Status callback server perlu mengizinkan PARTIAL dan UNKNOWN.
+
+## Pengujian build
+Source ini disiapkan untuk GitHub Actions. Build APK belum dijalankan/ diverifikasi dalam lingkungan penyusunan ZIP ini. Jalankan workflow GitHub Actions dan kirim log jika gagal.

@@ -1,6 +1,6 @@
 <?php
-$callbackUrl = 'https://YOUR-HOST/web-pos-php/print-callback.php';
-$callbackToken = 'SAMA_DENGAN_BRIDGE_TOKEN_DI_CONFIG_PHP';
+$callbackUrl = 'http://192.168.20.107:8080/print-callback.php';
+$callbackToken = 'GANTI_DENGAN_TOKEN_YANG_SAMA_DENGAN_CONFIG_PHP';
 
 $payload = [
     "id" => "SQLITE-TEST-" . date("Ymd-His") . "-" . strtoupper(bin2hex(random_bytes(3))),

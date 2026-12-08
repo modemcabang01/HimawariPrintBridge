@@ -15,7 +15,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
-import java.util.ArrayDeque
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -24,23 +23,22 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var history: TextView
     private lateinit var spinner: Spinner
-
     private var devices: List<BluetoothDevice> = emptyList()
     private val worker = Executors.newSingleThreadExecutor()
-    private val printQueue = ArrayDeque<PrintJob>()
-    private val queuedIds = mutableSetOf<String>()
     private var processing = false
     private var pendingReceipt: Receipt? = null
-
-    private data class PrintJob(val receipt: Receipt, val allowDuplicate: Boolean = false)
+    private var activityReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         printer = BluetoothPrinter(this)
         store = PrintStore(this)
+        store.recoverInterruptedJobs()
         buildUi()
+        activityReady = true
         requestBtPermission()
         handleIntent(intent)
+        processNext()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -50,208 +48,152 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
-        }
-
-        root.addView(TextView(this).apply {
-            text = "Himawari Print Bridge 0.3.4"
-            textSize = 22f
-        })
-
-        status = TextView(this).apply {
-            text = "Pilih printer Bluetooth"
-            textSize = 16f
-        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        root.addView(TextView(this).apply { text = "Himawari Print Bridge 0.4.0"; textSize = 22f })
+        status = TextView(this).apply { text = "Memulihkan antrean cetak..."; textSize = 16f }
         root.addView(status)
-
         spinner = Spinner(this)
         root.addView(spinner)
-
-        root.addView(Button(this).apply {
-            text = "Muat ulang printer"
-            setOnClickListener { loadDevices() }
-        })
-
-        root.addView(Button(this).apply {
-            text = "Cetak tes"
-            setOnClickListener { printTest() }
-        })
-
-        root.addView(Button(this).apply {
-            text = "Cetak ulang transaksi terakhir"
-            setOnClickListener { confirmReprintLast() }
-        })
-
-        root.addView(Button(this).apply {
-            text = "Perbarui riwayat"
-            setOnClickListener { history.text = store.historyText() }
-        })
-
+        root.addView(Button(this).apply { text = "Muat ulang printer"; setOnClickListener { loadDevices(); processNext() } })
+        root.addView(Button(this).apply { text = "Cetak tes"; setOnClickListener { printTest() } })
+        root.addView(Button(this).apply { text = "Cetak ulang transaksi terakhir"; setOnClickListener { confirmReprintLast() } })
+        root.addView(Button(this).apply { text = "Tinjau pekerjaan bermasalah"; setOnClickListener { reviewProblemJobs() } })
+        root.addView(Button(this).apply { text = "Perbarui riwayat"; setOnClickListener { refreshHistory() } })
         history = TextView(this).apply { textSize = 12f }
-        root.addView(
-            ScrollView(this).apply { addView(history) },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
-
+        root.addView(ScrollView(this).apply { addView(history) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         loadDevices()
-        history.text = store.historyText()
+        refreshHistory()
     }
 
     private fun requestBtPermission() {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
-                REQUEST_BT_PERMISSION
-            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BT_PERMISSION)
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_BT_PERMISSION) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 loadDevices()
-                pendingReceipt?.let {
-                    pendingReceipt = null
-                    enqueueReceipt(it)
-                }
-            } else {
-                status.text = "Izin Bluetooth diperlukan untuk mencetak."
-            }
+                pendingReceipt?.let { pendingReceipt = null; enqueueReceipt(it) }
+                processNext()
+            } else status.text = "Izin Bluetooth diperlukan untuk mencetak."
         }
     }
 
     private fun loadDevices() {
         try {
             devices = printer.pairedDevices()
-            spinner.adapter = ArrayAdapter(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                devices.map { "${it.name ?: "Printer"} (${it.address})" }
-            )
-            status.text = if (devices.isEmpty()) {
-                "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android."
-            } else {
-                "Printer ditemukan: ${devices.size}"
-            }
-        } catch (error: Exception) {
-            status.text = "Izin Bluetooth diperlukan: ${error.message}"
-        }
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+                devices.map { "${it.name ?: "Printer"} (${it.address})" })
+            status.text = if (devices.isEmpty()) "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android." else "Printer ditemukan: ${devices.size}"
+        } catch (error: Exception) { status.text = "Izin Bluetooth diperlukan: ${error.message}" }
     }
-
-    private fun selected(): BluetoothDevice? =
-        devices.getOrNull(spinner.selectedItemPosition)
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW || intent.data == null) return
         try {
             val receipt = Receipt.fromDeepLink(intent.data!!)
             if (receipt.id.isBlank()) error("ID transaksi wajib ada")
-
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-            ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 pendingReceipt = receipt
                 requestBtPermission()
                 return
             }
             enqueueReceipt(receipt)
-        } catch (error: Exception) {
-            status.text = "Data cetak tidak valid: ${error.message}"
-        }
+        } catch (error: Exception) { status.text = "Data cetak tidak valid: ${error.message}" }
     }
 
-    private fun enqueueReceipt(receipt: Receipt) {
-        if (store.alreadyPrinted(receipt.id) || queuedIds.contains(receipt.id)) {
-            status.text = "Transaksi ${receipt.id} sudah pernah dicetak atau sedang antre. Duplikasi dicegah."
-            store.addHistory(receipt.id, "DUPLICATE", "Cetak otomatis dibatalkan")
-            worker.execute {
-                postCallbackSafely(receipt, "DUPLICATE", "Transaksi sudah dicetak atau sedang antre", null)
-            }
-            history.text = store.historyText()
+    private fun enqueueReceipt(receipt: Receipt, manualRetry: Boolean = false, parentJobId: String? = null) {
+        val jobId = store.enqueue(receipt, parentJobId, manualRetry)
+        if (jobId == null) {
+            status.text = "Transaksi ${receipt.id} sudah memiliki riwayat pekerjaan. Gunakan Tinjau pekerjaan bermasalah untuk cetak ulang dengan konfirmasi."
+            store.addDiagnostic(receipt.id, "DUPLICATE", "Permintaan cetak otomatis ditolak karena receipt_id sudah memiliki pekerjaan")
+            postCallbackSafely(receipt, "DUPLICATE", "Receipt ID sudah memiliki pekerjaan; cetak otomatis dicegah", null)
+            refreshHistory()
             return
         }
-
-        queuedIds.add(receipt.id)
-        printQueue.addLast(PrintJob(receipt))
-        store.addHistory(receipt.id, "QUEUED", "Masuk antrean cetak")
-        worker.execute {
-            postCallbackSafely(receipt, "QUEUED", "Transaksi masuk antrean cetak", null)
-        }
-        history.text = store.historyText()
-        status.text = "Transaksi ${receipt.id} masuk antrean (${printQueue.size})."
+        status.text = "Transaksi ${receipt.id} masuk antrean."
+        worker.execute { postCallbackSafely(receipt, "QUEUED", "Masuk antrean cetak", null) }
+        refreshHistory()
         processNext()
     }
 
     private fun processNext() {
-        if (processing || printQueue.isEmpty()) return
+        if (!activityReady || processing) return
         val device = selected()
         if (device == null) {
-            while (printQueue.isNotEmpty()) {
-                val job = printQueue.removeFirst()
-                queuedIds.remove(job.receipt.id)
-                store.addHistory(job.receipt.id, "FAILED", "Printer belum dipilih")
-            }
-            status.text = "Pilih printer Bluetooth terlebih dahulu."
-            history.text = store.historyText()
+            status.text = "Pilih/pair printer Bluetooth. Antrean QUEUED tetap tersimpan dan tidak dihapus."
             return
         }
-
-        val job = printQueue.removeFirst()
+        val job = store.claimNextQueued() ?: return
         processing = true
-        val receipt = job.receipt
-        status.text = "Mencetak ${receipt.id}..."
-
+        status.text = "Mencetak ${job.receipt.id}..."
+        refreshHistory()
         worker.execute {
             val printerLabel = device.name ?: device.address
-            postCallbackSafely(receipt, "PRINTING", "Proses cetak dimulai", printerLabel)
-
+            postCallbackSafely(job.receipt, "PRINTING", "Proses cetak dimulai", printerLabel)
             try {
-                printer.send(device, EscPosEncoder.encode(receipt))
-                store.markPrinted(receipt.id)
-                store.saveLastReceipt(receipt)
-                store.addHistory(receipt.id, "SUCCESS", "Terkirim ke $printerLabel")
-                postCallbackSafely(
-                    receipt,
-                    "SUCCESS",
-                    "Data struk terkirim melalui Bluetooth",
-                    printerLabel
-                )
+                printer.send(device, EscPosEncoder.encode(job.receipt))
+                store.setStatus(job, "SUCCESS", "Data struk terkirim ke $printerLabel; keluaran kertas tidak dapat dikonfirmasi oleh Bluetooth")
+                store.saveLastReceipt(job.receipt)
+                postCallbackSafely(job.receipt, "SUCCESS", "Data struk terkirim melalui Bluetooth", printerLabel)
                 runOnUiThread {
-                    queuedIds.remove(receipt.id)
                     processing = false
-                    status.text = "Cetak berhasil: ${receipt.id}"
-                    history.text = store.historyText()
+                    status.text = "Pengiriman selesai: ${job.receipt.id}"
+                    refreshHistory()
                     processNext()
                 }
             } catch (error: Exception) {
-                val detail = error.message ?: "Koneksi gagal"
-                store.addHistory(receipt.id, "FAILED", detail)
-                postCallbackSafely(receipt, "FAILED", detail, printerLabel)
+                val state = (error as? BluetoothPrintException)?.printStatus ?: "FAILED"
+                val detail = error.message ?: "Koneksi Bluetooth gagal"
+                store.setStatus(job, state, detail)
+                postCallbackSafely(job.receipt, state, detail, printerLabel)
                 runOnUiThread {
-                    queuedIds.remove(receipt.id)
                     processing = false
-                    status.text = "Gagal mencetak ${receipt.id}: $detail"
-                    history.text = store.historyText()
+                    status.text = "$state: ${job.receipt.id}. Periksa struk fisik sebelum mencoba ulang."
+                    refreshHistory()
                     processNext()
+                    if (state == "PARTIAL" || state == "UNKNOWN") showReviewPrompt(job)
                 }
             }
         }
+    }
+
+    private fun selected(): BluetoothDevice? = devices.getOrNull(spinner.selectedItemPosition)
+
+    private fun showReviewPrompt(job: StoredPrintJob) {
+        AlertDialog.Builder(this)
+            .setTitle("Periksa hasil pencetakan")
+            .setMessage("Pekerjaan ${job.receipt.id} terputus saat mencetak. Sebagian atau seluruh struk mungkin sudah keluar. Periksa kertas terlebih dahulu. Cetak ulang hanya jika Anda yakin diperlukan.")
+            .setNegativeButton("Nanti", null)
+            .setPositiveButton("Tinjau cetak ulang") { _, _ -> confirmRetry(job) }
+            .show()
+    }
+
+    private fun reviewProblemJobs() {
+        val jobs = store.reviewJobs()
+        if (jobs.isEmpty()) {
+            AlertDialog.Builder(this).setMessage("Tidak ada pekerjaan FAILED, PARTIAL, atau UNKNOWN.").setPositiveButton("OK", null).show()
+            return
+        }
+        val labels = jobs.map { "${it.receipt.id} • ${it.status}\n${it.detail}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Pilih pekerjaan untuk ditinjau")
+            .setItems(labels) { _, which -> confirmRetry(jobs[which]) }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun confirmRetry(job: StoredPrintJob) {
+        AlertDialog.Builder(this)
+            .setTitle("Konfirmasi cetak ulang")
+            .setMessage("Cetak ulang ${job.receipt.id}? Pastikan printer sudah tersambung dan periksa apakah struk sebelumnya sudah tercetak. Percobaan baru akan dibuat tanpa menghapus riwayat lama.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Ya, cetak ulang") { _, _ -> enqueueReceipt(job.receipt, manualRetry = true, parentJobId = job.jobId) }
+            .show()
     }
 
     private fun confirmReprintLast() {
@@ -260,65 +202,35 @@ class MainActivity : Activity() {
             status.text = "Belum ada transaksi berhasil untuk dicetak ulang."
             return
         }
-
         AlertDialog.Builder(this)
             .setTitle("Cetak ulang transaksi?")
-            .setMessage("Cetak ulang ${receipt.id}? Transaksi ini sebelumnya sudah berhasil dikirim ke printer.")
+            .setMessage("Cetak ulang ${receipt.id}? Ini akan membuat pekerjaan baru dan mempertahankan riwayat sebelumnya.")
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Cetak ulang") { _, _ ->
-                if (queuedIds.contains(receipt.id)) {
-                    status.text = "Transaksi ${receipt.id} sedang dalam antrean."
-                } else {
-                    queuedIds.add(receipt.id)
-                    printQueue.addLast(PrintJob(receipt, allowDuplicate = true))
-                    store.addHistory(receipt.id, "REPRINT_QUEUED", "Cetak ulang diminta manual")
-                    history.text = store.historyText()
-                    processNext()
-                }
-            }
+            .setPositiveButton("Cetak ulang") { _, _ -> enqueueReceipt(receipt, manualRetry = true) }
             .show()
     }
 
-    private fun postCallbackSafely(
-        receipt: Receipt,
-        state: String,
-        detail: String,
-        printerName: String?
-    ) {
-        try {
-            CallbackClient.post(receipt, state, detail, printerName)
-        } catch (error: Exception) {
-            store.addHistory(
-                receipt.id,
-                "CALLBACK_FAILED",
-                error.message ?: "Callback gagal"
-            )
-        }
+    private fun postCallbackSafely(receipt: Receipt, state: String, detail: String, printerName: String?) {
+        try { CallbackClient.post(receipt, state, detail, printerName) }
+        catch (error: Exception) { store.addDiagnostic(receipt.id, "CALLBACK_FAILED", error.message ?: "Callback gagal") }
     }
 
     private fun printTest() {
         val receipt = Receipt(
-            id = "TEST-${System.currentTimeMillis()}",
-            store = "HIMAWARI PRINT BRIDGE",
-            date = "Tes printer",
-            cashier = "Admin",
-            items = listOf(ReceiptLine("Cetak uji", "1", "1.000", "1.000")),
-            subtotal = "1.000",
-            discount = "0",
-            tax = "0",
-            grandTotal = "1.000",
-            payment = "Tunai",
-            footer = "Printer siap"
+            id = "TEST-${System.currentTimeMillis()}", store = "HIMAWARI PRINT BRIDGE", date = "Tes printer", cashier = "Admin",
+            items = listOf(ReceiptLine("Cetak uji", "1", "1.000", "1.000")), subtotal = "1.000", discount = "0", tax = "0",
+            grandTotal = "1.000", payment = "Tunai", footer = "Printer siap"
         )
         enqueueReceipt(receipt)
     }
 
+    private fun refreshHistory() { if (::history.isInitialized) history.text = store.historyText() }
+
     override fun onDestroy() {
+        activityReady = false
         super.onDestroy()
         worker.shutdown()
     }
 
-    companion object {
-        private const val REQUEST_BT_PERMISSION = 44
-    }
+    companion object { private const val REQUEST_BT_PERMISSION = 44 }
 }

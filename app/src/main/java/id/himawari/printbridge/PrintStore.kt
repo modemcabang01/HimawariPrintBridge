@@ -1,56 +1,213 @@
 package id.himawari.printbridge
 
+import android.content.ContentValues
 import android.content.Context
-import org.json.JSONArray
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONObject
+import org.json.JSONArray
+import java.util.UUID
 
-class PrintStore(ctx: Context) {
+ data class StoredPrintJob(
+    val jobId: String,
+    val receipt: Receipt,
+    val status: String,
+    val detail: String,
+    val attempts: Int,
+    val parentJobId: String?
+)
+
+class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db", null, 1) {
     private val prefs = ctx.getSharedPreferences("printbridge", Context.MODE_PRIVATE)
-    private val lock = Any()
 
-    fun alreadyPrinted(id: String): Boolean = synchronized(lock) {
-        val a = JSONArray(prefs.getString("printed_ids", "[]"))
-        (0 until a.length()).any { a.optString(it) == id }
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE print_jobs (
+                job_id TEXT PRIMARY KEY,
+                receipt_id TEXT NOT NULL,
+                receipt_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                parent_job_id TEXT NULL
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX idx_print_jobs_status_created ON print_jobs(status, created_at)")
+        db.execSQL("CREATE INDEX idx_print_jobs_receipt ON print_jobs(receipt_id, created_at)")
+        db.execSQL("CREATE TABLE printed_receipts (receipt_id TEXT PRIMARY KEY, printed_at INTEGER NOT NULL)")
+        // Preserve duplicate protection from v0.3.4 SharedPreferences.
+        val legacyIds = JSONArray(prefs.getString("printed_ids", "[]"))
+        for (i in 0 until legacyIds.length()) {
+            val id = legacyIds.optString(i)
+            if (id.isNotBlank()) {
+                val values = ContentValues().apply { put("receipt_id", id); put("printed_at", System.currentTimeMillis()) }
+                db.insertWithOnConflict("printed_receipts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+        }
+        db.execSQL("""
+            CREATE TABLE print_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NULL,
+                receipt_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                at INTEGER NOT NULL
+            )
+        """.trimIndent())
     }
 
-    fun markPrinted(id: String) = synchronized(lock) {
-        val a = JSONArray(prefs.getString("printed_ids", "[]"))
-        if ((0 until a.length()).none { a.optString(it) == id }) a.put(id)
-        while (a.length() > 300) a.remove(0)
-        prefs.edit().putString("printed_ids", a.toString()).apply()
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    @Synchronized
+    fun recoverInterruptedJobs() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            val c = db.rawQuery("SELECT job_id, receipt_id FROM print_jobs WHERE status='PRINTING'", null)
+            val interrupted = mutableListOf<Pair<String, String>>()
+            c.use { while (it.moveToNext()) interrupted += it.getString(0) to it.getString(1) }
+            interrupted.forEach { (jobId, receiptId) ->
+                updateStatus(db, jobId, receiptId, "UNKNOWN", "Aplikasi berhenti ketika proses cetak berlangsung; hasil fisik perlu diperiksa.", now)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    @Synchronized
+    fun enqueue(receipt: Receipt, parentJobId: String? = null, manualRetry: Boolean = false): String? {
+        val db = writableDatabase
+        if (!manualRetry) {
+            val printed = db.rawQuery("SELECT 1 FROM printed_receipts WHERE receipt_id=? LIMIT 1", arrayOf(receipt.id))
+            val wasPrinted = printed.use { it.moveToFirst() }
+            if (wasPrinted) return null
+            val c = db.rawQuery(
+                "SELECT status FROM print_jobs WHERE receipt_id=? ORDER BY created_at DESC LIMIT 1",
+                arrayOf(receipt.id)
+            )
+            val hasJob = c.use { it.moveToFirst() }
+            if (hasJob) return null
+        }
+        val jobId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("job_id", jobId)
+            put("receipt_id", receipt.id)
+            put("receipt_json", receipt.toJson().toString())
+            put("status", "QUEUED")
+            put("detail", if (manualRetry) "Cetak ulang disetujui pengguna" else "Masuk antrean cetak")
+            put("created_at", now)
+            put("updated_at", now)
+            put("attempts", 0)
+            if (parentJobId == null) putNull("parent_job_id") else put("parent_job_id", parentJobId)
+        }
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("print_jobs", null, values)
+            addEvent(db, jobId, receipt.id, "QUEUED", values.getAsString("detail") ?: "", now)
+            if (manualRetry && parentJobId != null) {
+                updateStatus(db, parentJobId, receipt.id, "RETRY_QUEUED", "Cetak ulang dibuat sebagai pekerjaan baru: $jobId", now)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return jobId
+    }
+
+    @Synchronized
+    fun claimNextQueued(): StoredPrintJob? {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val c = db.rawQuery(
+                "SELECT job_id, receipt_json, status, detail, attempts, parent_job_id FROM print_jobs WHERE status='QUEUED' ORDER BY created_at ASC LIMIT 1",
+                null
+            )
+            val row = c.use {
+                if (!it.moveToFirst()) null else StoredPrintJob(
+                    it.getString(0), Receipt.fromJson(JSONObject(it.getString(1))),
+                    it.getString(2), it.getString(3), it.getInt(4),
+                    if (it.isNull(5)) null else it.getString(5)
+                )
+            } ?: run { db.setTransactionSuccessful(); return null }
+            updateStatus(db, row.jobId, row.receipt.id, "PRINTING", "Proses cetak dimulai", System.currentTimeMillis(), row.attempts + 1)
+            db.setTransactionSuccessful()
+            return row.copy(status = "PRINTING", detail = "Proses cetak dimulai", attempts = row.attempts + 1)
+        } finally { db.endTransaction() }
+    }
+
+    @Synchronized
+    fun setStatus(job: StoredPrintJob, status: String, detail: String) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        updateStatus(db, job.jobId, job.receipt.id, status, detail, now, job.attempts)
+        if (status == "SUCCESS") {
+            val values = ContentValues().apply { put("receipt_id", job.receipt.id); put("printed_at", now) }
+            db.insertWithOnConflict("printed_receipts", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    private fun updateStatus(db: SQLiteDatabase, jobId: String, receiptId: String, status: String, detail: String, now: Long, attempts: Int? = null) {
+        val values = ContentValues().apply {
+            put("status", status); put("detail", detail); put("updated_at", now)
+            if (attempts != null) put("attempts", attempts)
+        }
+        db.update("print_jobs", values, "job_id=?", arrayOf(jobId))
+        addEvent(db, jobId, receiptId, status, detail, now)
+    }
+
+    private fun addEvent(db: SQLiteDatabase, jobId: String?, receiptId: String, status: String, detail: String, at: Long) {
+        val values = ContentValues().apply {
+            if (jobId == null) putNull("job_id") else put("job_id", jobId)
+            put("receipt_id", receiptId); put("status", status); put("detail", detail); put("at", at)
+        }
+        db.insert("print_events", null, values)
+    }
+
+    @Synchronized
+    fun reviewJobs(): List<StoredPrintJob> {
+        val c = readableDatabase.rawQuery(
+            "SELECT job_id, receipt_json, status, detail, attempts, parent_job_id FROM print_jobs WHERE status IN ('FAILED','PARTIAL','UNKNOWN') ORDER BY updated_at DESC",
+            null
+        )
+        return c.use { cur ->
+            buildList {
+                while (cur.moveToNext()) add(StoredPrintJob(
+                    cur.getString(0), Receipt.fromJson(JSONObject(cur.getString(1))),
+                    cur.getString(2), cur.getString(3), cur.getInt(4),
+                    if (cur.isNull(5)) null else cur.getString(5)
+                ))
+            }
+        }
+    }
+
+    @Synchronized
+    fun hasSuccessfulReceipt(id: String): Boolean {
+        val c = readableDatabase.rawQuery("SELECT 1 FROM print_jobs WHERE receipt_id=? AND status='SUCCESS' LIMIT 1", arrayOf(id))
+        return c.use { it.moveToFirst() }
     }
 
     fun saveLastReceipt(receipt: Receipt) {
         prefs.edit().putString("last_receipt", receipt.toJson().toString()).apply()
     }
 
-    fun lastReceipt(): Receipt? = synchronized(lock) {
-        val raw = prefs.getString("last_receipt", null) ?: return@synchronized null
-        try {
-            Receipt.fromJson(JSONObject(raw))
-        } catch (_: Exception) {
-            null
-        }
+    fun lastReceipt(): Receipt? {
+        val raw = prefs.getString("last_receipt", null) ?: return null
+        return try { Receipt.fromJson(JSONObject(raw)) } catch (_: Exception) { null }
     }
 
-    fun addHistory(id: String, status: String, detail: String) = synchronized(lock) {
-        val a = JSONArray(prefs.getString("history", "[]"))
-        a.put(
-            JSONObject()
-                .put("id", id)
-                .put("at", System.currentTimeMillis())
-                .put("status", status)
-                .put("detail", detail)
-        )
-        while (a.length() > 100) a.remove(0)
-        prefs.edit().putString("history", a.toString()).apply()
+    @Synchronized
+    fun addDiagnostic(receiptId: String, status: String, detail: String) {
+        addEvent(writableDatabase, null, receiptId, status, detail, System.currentTimeMillis())
     }
 
     fun historyText(): String {
-        val a = JSONArray(prefs.getString("history", "[]"))
-        return (0 until a.length()).map { i ->
-            val o = a.getJSONObject(i)
-            "${o.optString("id")} • ${o.optString("status")} • ${o.optString("detail")}"
-        }.reversed().joinToString("\n")
+        val c = readableDatabase.rawQuery("SELECT receipt_id, status, detail FROM print_events ORDER BY event_id DESC LIMIT 100", null)
+        return c.use { cur ->
+            val lines = mutableListOf<String>()
+            while (cur.moveToNext()) lines += "${cur.getString(0)} • ${cur.getString(1)} • ${cur.getString(2)}"
+            lines.joinToString("\n")
+        }
     }
 }

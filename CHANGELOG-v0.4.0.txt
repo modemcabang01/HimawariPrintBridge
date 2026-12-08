@@ -1,0 +1,20 @@
+HIMAWARI PRINT BRIDGE v0.4.0 - PERSISTENT PRINT QUEUE
+
+Perubahan utama:
+- Antrean cetak lokal disimpan di SQLite Android.
+- Pekerjaan QUEUED dipertahankan saat aplikasi ditutup dan dapat diproses saat aplikasi dibuka kembali.
+- Pekerjaan PRINTING yang tertinggal saat proses aplikasi berhenti dipulihkan sebagai UNKNOWN.
+- Tidak ada pencetakan ulang otomatis untuk PARTIAL/UNKNOWN/FAILED.
+- Menu Tinjau pekerjaan bermasalah menampilkan pekerjaan yang memerlukan pemeriksaan.
+- Cetak ulang memerlukan konfirmasi pengguna.
+- Setiap cetak ulang membuat Job ID baru dan mempertahankan riwayat pekerjaan lama.
+- Bluetooth membedakan kegagalan sebelum pengiriman (FAILED) dengan kegagalan setelah penulisan dimulai (PARTIAL/UNKNOWN).
+- Fallback Bluetooth tidak mengirim ulang payload jika kegagalan terjadi setelah proses penulisan dimulai, untuk mengurangi risiko struk ganda.
+- Endpoint PHP dalam paket menerima status PARTIAL dan UNKNOWN.
+
+Batasan yang diketahui:
+- Belum menjadi Foreground Service; aplikasi masih menggunakan Activity sebagai pemicu/penggerak antrean.
+- Belum ada retry otomatis callback setelah FrankenPHP hidup kembali.
+- SUCCESS berarti data berhasil ditulis/flush ke Bluetooth socket, bukan konfirmasi kertas keluar.
+- Jika aplikasi dimatikan saat pekerjaan PRINTING, status menjadi UNKNOWN dan memerlukan pemeriksaan pengguna.
+- Source belum dibuild oleh pembuat paket; build harus dilakukan melalui GitHub Actions.
