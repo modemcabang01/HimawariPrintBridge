@@ -1,37 +1,59 @@
-# Himawari Print Bridge v0.3.3
+# Himawari Print Bridge v0.3.4 — SQLite Test Edition
 
-Android bridge: PHP Web POS → Android deep link → Bluetooth Classic SPP → ESC/POS thermal printer.
+## Tujuan
+Edisi ini untuk menguji integrasi callback dan status cetak tanpa menyentuh database Firebird 5. Android mengirim event ke PHP; PHP menyimpan event pada file SQLite terpisah.
 
-Target printer: PUTIAN POS58-01 / RPP02N, 58 mm.
+## Aman untuk database Firebird
+- Tidak ada koneksi atau DSN Firebird dalam paket ini.
+- Tidak membaca, mengubah, atau membuka database Firebird.
+- SQLite dibuat di `web-pos-php/data/himawari_print_test.sqlite`.
+- Gunakan ini untuk uji integrasi. Setelah lulus, baru rencanakan migrasi callback ke Firebird.
 
-## v0.3.3 — Bluetooth transmission stability update
-- Adds a short settling interval after RFCOMM connection.
-- Keeps the Bluetooth socket open for 1.4 seconds after writing/flushing the receipt bytes before closing.
-- Avoids immediately closing the output stream after flush.
-- Retains the v0.3.2 sequential queue, manual reprint, anti-duplicate, and callback behavior.
-- The purpose is to address printers that accept the first job but do not reliably consume a following job when the RFCOMM socket is closed too quickly.
+## Isi
+- `print-callback.php`: menerima POST JSON, validasi token, simpan event ke SQLite.
+- `print-status.php`: membaca event terbaru berdasarkan receipt_id.
+- `config.example.php`: lokasi SQLite dan token.
+- `sqlite-schema.sql`: struktur tabel SQLite.
+- `receipt-example.php`: contoh deep link dengan callback.
+- Android source: callback event QUEUED, PRINTING, SUCCESS, FAILED, DUPLICATE.
 
-## Build with GitHub Actions
-1. Extract this ZIP.
-2. Upload all contents directly to the repository root, including `.github` and `app`.
-3. Commit changes.
-4. Open Actions → Android APK → Run workflow.
-5. Download artifact `HimawariPrintBridge-debug`.
+## Persiapan server
+PHP memerlukan ekstensi:
+- `pdo_sqlite`
+- `sqlite3` (biasanya terpasang bersama PDO_SQLITE)
+- `mbstring` (digunakan untuk pemotongan teks multibyte)
 
-Build configuration remains JDK 17 / Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21.
+Periksa:
+`php -m`
 
-## Test procedure
-1. Pair the RPP02N in Android Bluetooth settings.
-2. Install the v0.3.3 APK.
-3. Send receipt A from PHP and wait for the paper to finish.
-4. Send receipt B with a different unique `id`.
-5. Confirm both papers physically print.
-6. Repeat with two receipts sent close together to test the in-app queue.
+## Instalasi
+1. Ekstrak folder `web-pos-php` ke server PHP.
+2. Salin `config.example.php` menjadi `config.php`.
+3. Isi `bridge_token` dengan string acak panjang. Jangan pakai token contoh di produksi.
+4. Pastikan PHP/web server memiliki izin tulis pada folder `web-pos-php/data/`.
+5. Ganti `$callbackUrl` dalam `receipt-example.php` dengan URL yang dapat dijangkau dari iQOO 13. Jangan gunakan `localhost` jika HP mengakses server dari perangkat lain.
+6. Isi `$callbackToken` dengan token yang sama dari `config.php`.
+7. Gunakan HTTPS jika tersedia; untuk uji LAN, pastikan server dan HP ada di jaringan yang sama.
 
-## Important notes
-- `SUCCESS` still means bytes were written and flushed through the Bluetooth socket; it is not a physical paper sensor confirmation.
-- The added settling delay is a compatibility measure, not a guarantee for every printer firmware.
-- The queue remains in-memory and is not durable if Android kills the app.
-- Callback failures do not cancel local printing.
-- Test on the target printer before using for live transactions.
-- This source ZIP has not been compiled or physically tested by the assistant.
+Database SQLite dibuat otomatis saat callback pertama diterima. `sqlite-schema.sql` dapat dijalankan manual jika ingin membuatnya lebih dahulu.
+
+## Pemeriksaan status
+Endpoint:
+`GET /web-pos-php/print-status.php?receipt_id=ID_TRANSAKSI`
+
+Header wajib:
+`X-Bridge-Token: TOKEN_YANG_SAMA`
+
+## Pengujian
+1. Build Android melalui GitHub Actions.
+2. Pasang APK pada iQOO 13.
+3. Buka halaman `receipt-example.php` dari HP dan cetak transaksi uji.
+4. Periksa respons callback HTTP 200 (bisa dilihat dari tabel SQLite/log server).
+5. Panggil endpoint status untuk ID transaksi dan pastikan event terakhir `SUCCESS`.
+
+## Catatan
+- Callback failure tidak membatalkan cetak lokal; periksa riwayat aplikasi dan log PHP jika event tidak masuk.
+- `SUCCESS` berarti data struk berhasil ditulis/flush melalui Bluetooth socket, bukan konfirmasi sensor kertas.
+- Antrean Android masih in-memory.
+- File database SQLite adalah data lokal uji; jangan letakkan dalam folder publik yang dapat diunduh langsung. Idealnya simpan di luar document root atau blok akses HTTP ke folder `data`.
+- Source ZIP belum dikompilasi/diuji fisik oleh assistant.

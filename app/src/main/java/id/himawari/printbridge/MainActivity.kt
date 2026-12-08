@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "Himawari Print Bridge 0.3.2"
+            text = "Himawari Print Bridge 0.3.4"
             textSize = 22f
         })
 
@@ -180,7 +180,9 @@ class MainActivity : Activity() {
         if (store.alreadyPrinted(receipt.id) || queuedIds.contains(receipt.id)) {
             status.text = "Transaksi ${receipt.id} sudah pernah dicetak atau sedang antre. Duplikasi dicegah."
             store.addHistory(receipt.id, "DUPLICATE", "Cetak otomatis dibatalkan")
-            postCallbackSafely(receipt, "DUPLICATE", "Transaksi sudah dicetak atau sedang antre", null)
+            worker.execute {
+                postCallbackSafely(receipt, "DUPLICATE", "Transaksi sudah dicetak atau sedang antre", null)
+            }
             history.text = store.historyText()
             return
         }
@@ -188,6 +190,9 @@ class MainActivity : Activity() {
         queuedIds.add(receipt.id)
         printQueue.addLast(PrintJob(receipt))
         store.addHistory(receipt.id, "QUEUED", "Masuk antrean cetak")
+        worker.execute {
+            postCallbackSafely(receipt, "QUEUED", "Transaksi masuk antrean cetak", null)
+        }
         history.text = store.historyText()
         status.text = "Transaksi ${receipt.id} masuk antrean (${printQueue.size})."
         processNext()

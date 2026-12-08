@@ -39,10 +39,7 @@ object CallbackClient {
             connection.connectTimeout = 5000
             connection.readTimeout = 5000
             connection.doOutput = true
-            connection.setRequestProperty(
-                "Content-Type",
-                "application/json; charset=utf-8"
-            )
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
             receipt.callbackToken?.let {
                 connection.setRequestProperty("X-Bridge-Token", it)
@@ -54,16 +51,8 @@ object CallbackClient {
             }
 
             val code = connection.responseCode
-            val responseStream = if (code in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
-            val response = responseStream
-                ?.bufferedReader()
-                ?.use { reader -> reader.readText().take(500) }
-                .orEmpty()
-
+            val responseStream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = responseStream?.bufferedReader()?.use { it.readText().take(500) }.orEmpty()
             if (code !in 200..299) {
                 throw IllegalStateException("HTTP $code $response")
             }
