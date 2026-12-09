@@ -6,3 +6,6 @@ Himawari Print Bridge v0.5.3 - Stabilization Build
 - Paket Web POS hanya menyertakan config.example.php; config.php asli/rahasia dihilangkan.
 - Database SQLite pengujian dihilangkan dari paket; skema dan bootstrap tetap tersedia.
 - Tidak menambahkan dukungan LAN atau Wi-Fi.
+
+- Judul utama dan dialog INFO mengambil versi dari BuildConfig.VERSION_NAME agar tidak tertinggal dari versi APK.
+- Mengaktifkan generation BuildConfig secara eksplisit untuk kompatibilitas Android Gradle Plugin 8+.

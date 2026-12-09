@@ -93,7 +93,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Himawari Print Bridge 0.5.0"
+            text = "Himawari Print Bridge ${BuildConfig.VERSION_NAME}"
             textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
@@ -138,7 +138,7 @@ class MainActivity : Activity() {
     private fun showInfo() {
         AlertDialog.Builder(this)
             .setTitle("Tentang Himawari Print Bridge")
-            .setMessage("Himawari Print Bridge 0.5.0\n\nPenghubung cetak struk POS ke printer thermal. Mendukung Bluetooth dan USB OTG (beta).\n\nCopyright © Himawari-hub 2026")
+            .setMessage("Himawari Print Bridge ${BuildConfig.VERSION_NAME}\n\nPenghubung cetak struk POS ke printer thermal. Mendukung Bluetooth dan USB OTG (beta).\n\nCopyright © Himawari-hub 2026")
             .setPositiveButton("Tutup", null)
             .show()
     }

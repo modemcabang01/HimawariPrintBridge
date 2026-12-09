@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "id.himawari.printbridge"
     compileSdk = 35
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "id.himawari.printbridge"
         minSdk = 23
