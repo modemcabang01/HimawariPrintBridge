@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PUTIAN RPP02N / micro-printer as detected on iQOO 13: VID 10473, PID 649. -->
+    <usb-device vendor-id="10473" product-id="649" />
+</resources>

@@ -13,3 +13,10 @@ Important limitations:
 - USB CDC/serial devices requiring a vendor-specific protocol or USB serial driver are not yet supported.
 - SUCCESS means bytes were transferred through the USB host endpoint; it does not confirm paper output.
 - Keep Bluetooth selected as the fallback until USB testing succeeds.
+
+
+USB attachment handler update (build 51):
+- Register the supported RPP02N USB VID/PID (10473:649) for Android USB_DEVICE_ATTACHED.
+- Himawari can now appear in Android's app chooser when the supported printer is plugged in.
+- Selecting Himawari handles the attached USB device and selects USB transport after permission is available.
+- Existing Bluetooth, print queue, and callback implementation retained.

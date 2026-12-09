@@ -43,6 +43,41 @@ class MainActivity : Activity() {
         registerUsbPermissionReceiver()
         requestBtPermission()
         if (store.hasQueuedJobs()) PrintForegroundService.drain(this)
+        handleUsbAttachIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUsbAttachIntent(intent)
+    }
+
+    private fun handleUsbAttachIntent(intent: Intent?) {
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        val device: UsbDevice? = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE) as? UsbDevice
+        }
+        if (device == null) {
+            status.text = "Perangkat USB terhubung. Pilih printer melalui menu USB OTG."
+            return
+        }
+
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        if (manager.hasPermission(device)) {
+            PrinterPrefs.selectUsb(this, device.deviceName)
+            status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}. Transport USB aktif."
+            PrintForegroundService.drain(this)
+        } else {
+            val permissionIntent = PendingIntent.getBroadcast(
+                this, 501, Intent(usbPermissionAction).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            manager.requestPermission(device, permissionIntent)
+            status.text = "Meminta izin akses printer USB…"
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

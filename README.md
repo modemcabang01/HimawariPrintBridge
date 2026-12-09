@@ -48,3 +48,7 @@ v0.4.2 mempertahankan antrean cetak SQLite Android, callback outbox + WorkManage
 ## v0.5.0 USB OTG (beta)
 
 Adds Android USB host printing for devices exposing a USB bulk OUT endpoint. Connect the RPP02N USB Type-B port through a suitable USB printer cable and OTG adapter, open the app, choose **Cari / gunakan printer USB OTG**, grant USB permission, then run a test print. Bluetooth remains available through **Gunakan Bluetooth**. USB compatibility depends on the printer USB interface/protocol; this beta has not yet been validated on the physical RPP02N.
+
+
+### USB attachment chooser (build 51)
+The manifest now registers the RPP02N USB identity detected during field testing (VID 10473, PID 649). When this printer is attached, Android can offer Himawari Print Bridge alongside other compatible apps. Choose Himawari in the Android chooser; Android may ask for USB access. The filter is intentionally specific to the tested VID/PID and does not claim support for every USB printer.
