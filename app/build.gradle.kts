@@ -9,8 +9,8 @@ android {
         applicationId = "id.himawari.printbridge"
         minSdk = 23
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.4.2"
+        versionCode = 50
+        versionName = "0.5.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

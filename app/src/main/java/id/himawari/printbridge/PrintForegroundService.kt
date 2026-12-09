@@ -84,21 +84,24 @@ class PrintForegroundService : Service() {
             var blockedByPrinter = false
             try {
                 while (true) {
-                    val device = try { resolvePrinter() } catch (_: SecurityException) { null }
-                    if (device == null) {
+                    val transport = PrinterPrefs.transport(this)
+                    val bluetooth = if (transport == "BLUETOOTH") try { resolvePrinter() } catch (_: SecurityException) { null } else null
+                    val usb = if (transport == "USB") resolveUsbPrinter() else null
+                    if ((transport == "BLUETOOTH" && bluetooth == null) || (transport == "USB" && usb == null)) {
                         blockedByPrinter = true
-                        updateNotification("Antrean tersimpan. Aktifkan izin Bluetooth dan pilih printer dari aplikasi Himawari Print Bridge.")
+                        updateNotification("Antrean tersimpan. Periksa koneksi dan izin printer $transport melalui aplikasi Himawari Print Bridge.")
                         break
                     }
                     val job = store.claimNextQueued() ?: break
-                    val printerLabel = try { device.name ?: device.address } catch (_: SecurityException) { device.address }
+                    val printerLabel = if (transport == "USB") usb!!.deviceName else try { bluetooth!!.name ?: bluetooth.address } catch (_: SecurityException) { bluetooth!!.address }
                     updateNotification("Mencetak ${job.receipt.id} melalui $printerLabel…")
-                    queueCallback(job.receipt, "PRINTING", "Proses cetak dimulai", printerLabel)
+                    queueCallback(job.receipt, "PRINTING", "Proses cetak dimulai melalui $transport", printerLabel)
                     try {
-                        BluetoothPrinter(this).send(device, EscPosEncoder.encode(job.receipt))
-                        store.setStatus(job, "SUCCESS", "Data struk terkirim ke $printerLabel; keluaran kertas tidak dapat dikonfirmasi oleh Bluetooth")
+                        val data = EscPosEncoder.encode(job.receipt)
+                        if (transport == "USB") UsbPrinter(this).send(usb!!, data) else BluetoothPrinter(this).send(bluetooth!!, data)
+                        store.setStatus(job, "SUCCESS", "Data struk terkirim ke $printerLabel; keluaran kertas tidak dapat dikonfirmasi oleh $transport")
                         store.saveLastReceipt(job.receipt)
-                        queueCallback(job.receipt, "SUCCESS", "Data struk terkirim melalui Bluetooth", printerLabel)
+                        queueCallback(job.receipt, "SUCCESS", "Data struk terkirim melalui $transport", printerLabel)
                         updateNotification("Selesai: ${job.receipt.id}")
                     } catch (error: Exception) {
                         val state = (error as? BluetoothPrintException)?.printStatus ?: "FAILED"
@@ -120,6 +123,13 @@ class PrintForegroundService : Service() {
                 }
             }
         }
+    }
+
+    private fun resolveUsbPrinter(): android.hardware.usb.UsbDevice? {
+        val manager = getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
+        val selected = PrinterPrefs.selectedUsbDevice(this)
+        val device = manager.deviceList.values.firstOrNull { it.deviceName == selected } ?: return null
+        return if (manager.hasPermission(device)) device else null
     }
 
     @Suppress("DEPRECATION")

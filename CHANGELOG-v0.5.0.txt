@@ -1,0 +1,15 @@
+Himawari Print Bridge v0.5.0 (USB OTG beta)
+
+Added:
+- Android USB host device discovery from MainActivity.
+- USB permission request and selected USB device persistence.
+- USB bulk OUT transport for ESC/POS byte streams.
+- Printer transport selection: USB or Bluetooth.
+- Existing local queue, receipt encoder, callback outbox, duplicate protection and manual retry remain shared.
+
+Important limitations:
+- USB support is beta and has not been compiled or physically validated against the user's RPP02N in this environment.
+- This implementation requires an Android USB host-compatible printer interface exposing a bulk OUT endpoint.
+- USB CDC/serial devices requiring a vendor-specific protocol or USB serial driver are not yet supported.
+- SUCCESS means bytes were transferred through the USB host endpoint; it does not confirm paper output.
+- Keep Bluetooth selected as the fallback until USB testing succeeds.

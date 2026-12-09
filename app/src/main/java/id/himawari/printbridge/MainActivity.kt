@@ -4,6 +4,13 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -33,6 +40,7 @@ class MainActivity : Activity() {
         store = PrintStore(this)
         if (store.hasPendingCallbacks()) CallbackRetryScheduler.enqueue(this)
         buildUi()
+        registerUsbPermissionReceiver()
         requestBtPermission()
         if (store.hasQueuedJobs()) PrintForegroundService.drain(this)
     }
@@ -50,7 +58,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Himawari Print Bridge 0.4.2"
+            text = "Himawari Print Bridge 0.5.0"
             textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
@@ -70,7 +78,11 @@ class MainActivity : Activity() {
         root.addView(status)
         spinner = Spinner(this)
         root.addView(spinner)
-        root.addView(actionButton("Muat ulang printer") { loadDevices(); PrintForegroundService.drain(this) })
+        root.addView(actionButton("Muat ulang printer Bluetooth") { loadDevices(); PrintForegroundService.drain(this) })
+        root.addView(actionButton("Cari / gunakan printer USB OTG") { scanUsbPrinters() })
+        root.addView(actionButton("Gunakan Bluetooth") {
+            devices.getOrNull(spinner.selectedItemPosition)?.let { PrinterPrefs.selectBluetooth(this, it.address); status.text = "Transport aktif: Bluetooth"; PrintForegroundService.drain(this) }
+        })
         root.addView(actionButton("Cetak tes") { printTest() })
         root.addView(actionButton("Cetak ulang transaksi terakhir") { confirmReprintLast() })
         root.addView(actionButton("Tinjau pekerjaan bermasalah") { reviewProblemJobs() })
@@ -91,7 +103,7 @@ class MainActivity : Activity() {
     private fun showInfo() {
         AlertDialog.Builder(this)
             .setTitle("Tentang Himawari Print Bridge")
-            .setMessage("Himawari Print Bridge 0.4.2\n\nPenghubung cetak struk POS ke printer thermal.\n\nCopyright © Himawari-hub 2026")
+            .setMessage("Himawari Print Bridge 0.5.0\n\nPenghubung cetak struk POS ke printer thermal. Mendukung Bluetooth dan USB OTG (beta).\n\nCopyright © Himawari-hub 2026")
             .setPositiveButton("Tutup", null)
             .show()
     }
@@ -124,13 +136,69 @@ class MainActivity : Activity() {
             spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    devices.getOrNull(position)?.let { PrinterPrefs.saveSelectedAddress(this@MainActivity, it.address) }
+                    devices.getOrNull(position)?.let { if (PrinterPrefs.transport(this@MainActivity) == "BLUETOOTH") PrinterPrefs.saveSelectedAddress(this@MainActivity, it.address) }
                 }
             }
             status.text = if (devices.isEmpty()) "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android." else "Printer ditemukan: ${devices.size}"
         } catch (error: Exception) {
             status.text = "Izin Bluetooth diperlukan: ${error.message}"
         }
+    }
+
+
+    private val usbPermissionAction = "id.himawari.printbridge.USB_PERMISSION"
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != usbPermissionAction) return
+            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE) as? UsbDevice
+            }
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (device != null && granted) {
+                PrinterPrefs.selectUsb(this@MainActivity, device.deviceName)
+                status.text = "Printer USB dipilih: ${device.deviceName}. Transport USB aktif."
+                PrintForegroundService.drain(this@MainActivity)
+            } else status.text = "Izin USB tidak diberikan."
+        }
+    }
+
+    private fun registerUsbPermissionReceiver() {
+        val filter = IntentFilter(usbPermissionAction)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbPermissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else {
+            @Suppress("DEPRECATION")
+            registerReceiver(usbPermissionReceiver, filter)
+        }
+    }
+
+    private fun scanUsbPrinters() {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val found = manager.deviceList.values.toList()
+        if (found.isEmpty()) {
+            status.text = "Printer USB tidak terdeteksi. Periksa adaptor OTG, kabel USB Type-B, dan daya printer."
+            return
+        }
+        val labels = found.map { "${it.productName ?: "USB device"} (VID ${it.vendorId}, PID ${it.productId})" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Pilih perangkat USB").setItems(labels) { _, which ->
+            val device = found[which]
+            if (manager.hasPermission(device)) {
+                PrinterPrefs.selectUsb(this, device.deviceName)
+                status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}"
+                PrintForegroundService.drain(this)
+            } else {
+                val permissionIntent = PendingIntent.getBroadcast(this, 501, Intent(usbPermissionAction).setPackage(packageName), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                manager.requestPermission(device, permissionIntent)
+                status.text = "Menunggu izin akses USB…"
+            }
+        }.setNegativeButton("Batal", null).show()
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(usbPermissionReceiver) } catch (_: Exception) { }
+        super.onDestroy()
     }
 
     private fun reviewProblemJobs() {

@@ -43,3 +43,8 @@ v0.4.2 mempertahankan antrean cetak SQLite Android, callback outbox + WorkManage
 - Jika koneksi terputus setelah penulisan dimulai, status dapat menjadi PARTIAL/UNKNOWN. Periksa kertas sebelum retry manual.
 - Tes ini tidak menyentuh Firebird 5. Callback tetap menggunakan endpoint PHP dan SQLite uji yang sudah ada.
 - WorkManager dapat menunda callback retry karena kebijakan baterai Android; waktu retry bukan jaminan real-time.
+
+
+## v0.5.0 USB OTG (beta)
+
+Adds Android USB host printing for devices exposing a USB bulk OUT endpoint. Connect the RPP02N USB Type-B port through a suitable USB printer cable and OTG adapter, open the app, choose **Cari / gunakan printer USB OTG**, grant USB permission, then run a test print. Bluetooth remains available through **Gunakan Bluetooth**. USB compatibility depends on the printer USB interface/protocol; this beta has not yet been validated on the physical RPP02N.
