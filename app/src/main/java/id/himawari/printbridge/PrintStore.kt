@@ -258,6 +258,12 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
     }
 
     @Synchronized
+    fun hasQueuedJobs(): Boolean {
+        val c = readableDatabase.rawQuery("SELECT 1 FROM print_jobs WHERE status='QUEUED' LIMIT 1", null)
+        return c.use { it.moveToFirst() }
+    }
+
+    @Synchronized
     fun hasPendingCallbacks(): Boolean {
         val c = readableDatabase.rawQuery("SELECT 1 FROM callback_outbox WHERE delivered_at IS NULL LIMIT 1", null)
         return c.use { it.moveToFirst() }

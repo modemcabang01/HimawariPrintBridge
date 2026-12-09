@@ -1,0 +1,11 @@
+Himawari Print Bridge v0.4.2
+
+- Memindahkan pemrosesan antrean cetak dari MainActivity ke PrintForegroundService (connectedDevice).
+- Menambahkan PrintEntryActivity transparan untuk menerima deep link browser, memulai service, lalu menutup entry screen tanpa membuka halaman utama.
+- Menambahkan penyimpanan pilihan printer Bluetooth berdasarkan MAC address.
+- Mempertahankan SQLite job queue, callback outbox, WorkManager retry, duplicate protection, dan manual retry dari v0.4.1.
+- Menurunkan posisi judul agar tidak bertabrakan dengan status bar.
+- Menambahkan tombol Info dengan teks Copyright © Himawari-hub 2026.
+- Version code 42, version name 0.4.2.
+
+Catatan: source harus dibuild melalui GitHub Actions dan diuji fisik sebelum digunakan. Belum dikompilasi atau diuji oleh penyusun paket.

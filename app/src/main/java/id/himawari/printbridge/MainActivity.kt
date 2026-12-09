@@ -4,10 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -15,7 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
-import java.util.concurrent.Executors
+import androidx.core.view.WindowCompat
 
 class MainActivity : Activity() {
     private lateinit var printer: BluetoothPrinter
@@ -24,51 +25,80 @@ class MainActivity : Activity() {
     private lateinit var history: TextView
     private lateinit var spinner: Spinner
     private var devices: List<BluetoothDevice> = emptyList()
-    private val worker = Executors.newSingleThreadExecutor()
-    private var processing = false
-    private var pendingReceipt: Receipt? = null
-    private var activityReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         printer = BluetoothPrinter(this)
         store = PrintStore(this)
-        store.recoverInterruptedJobs()
         if (store.hasPendingCallbacks()) CallbackRetryScheduler.enqueue(this)
         buildUi()
-        activityReady = true
         requestBtPermission()
-        handleIntent(intent)
-        processNext()
+        if (store.hasQueuedJobs()) PrintForegroundService.drain(this)
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIntent(intent)
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
-        root.addView(TextView(this).apply { text = "Himawari Print Bridge 0.4.1"; textSize = 22f })
-        status = TextView(this).apply { text = "Memulihkan antrean cetak..."; textSize = 16f }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(34), dp(18), dp(16)) // Lower title below status bar.
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "Himawari Print Bridge 0.4.2"
+            textSize = 22f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(Button(this).apply {
+            text = "Info"
+            minWidth = dp(64)
+            setOnClickListener { showInfo() }
+        })
+        root.addView(header)
+
+        status = TextView(this).apply {
+            text = "Memulihkan antrean cetak…"
+            textSize = 16f
+            setPadding(0, dp(8), 0, dp(8))
+        }
         root.addView(status)
         spinner = Spinner(this)
         root.addView(spinner)
-        root.addView(Button(this).apply { text = "Muat ulang printer"; setOnClickListener { loadDevices(); processNext() } })
-        root.addView(Button(this).apply { text = "Cetak tes"; setOnClickListener { printTest() } })
-        root.addView(Button(this).apply { text = "Cetak ulang transaksi terakhir"; setOnClickListener { confirmReprintLast() } })
-        root.addView(Button(this).apply { text = "Tinjau pekerjaan bermasalah"; setOnClickListener { reviewProblemJobs() } })
-        root.addView(Button(this).apply { text = "Perbarui riwayat"; setOnClickListener { refreshHistory() } })
-        history = TextView(this).apply { textSize = 12f }
+        root.addView(actionButton("Muat ulang printer") { loadDevices(); PrintForegroundService.drain(this) })
+        root.addView(actionButton("Cetak tes") { printTest() })
+        root.addView(actionButton("Cetak ulang transaksi terakhir") { confirmReprintLast() })
+        root.addView(actionButton("Tinjau pekerjaan bermasalah") { reviewProblemJobs() })
+        root.addView(actionButton("Perbarui riwayat") { refreshHistory() })
+
+        history = TextView(this).apply { textSize = 12f; setPadding(0, dp(8), 0, 0) }
         root.addView(ScrollView(this).apply { addView(history) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         loadDevices()
         refreshHistory()
     }
 
+    private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
+        text = label
+        setOnClickListener { action() }
+    }
+
+    private fun showInfo() {
+        AlertDialog.Builder(this)
+            .setTitle("Tentang Himawari Print Bridge")
+            .setMessage("Himawari Print Bridge 0.4.2\n\nPenghubung cetak struk POS ke printer thermal.\n\nCopyright © Himawari-hub 2026")
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
     private fun requestBtPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BT_PERMISSION)
         }
     }
@@ -78,100 +108,29 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_BT_PERMISSION) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 loadDevices()
-                pendingReceipt?.let { pendingReceipt = null; enqueueReceipt(it) }
-                processNext()
-            } else status.text = "Izin Bluetooth diperlukan untuk mencetak."
+                if (store.hasQueuedJobs()) PrintForegroundService.drain(this)
+            } else status.text = "Izin Bluetooth diperlukan untuk memilih printer dan mencetak."
         }
     }
 
     private fun loadDevices() {
         try {
             devices = printer.pairedDevices()
-            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-                devices.map { "${it.name ?: "Printer"} (${it.address})" })
+            val labels = devices.map { "${it.name ?: "Printer"} (${it.address})" }
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            val saved = PrinterPrefs.selectedAddress(this)
+            val index = devices.indexOfFirst { it.address == saved }.let { if (it >= 0) it else 0 }
+            if (devices.isNotEmpty()) spinner.setSelection(index)
+            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    devices.getOrNull(position)?.let { PrinterPrefs.saveSelectedAddress(this@MainActivity, it.address) }
+                }
+            }
             status.text = if (devices.isEmpty()) "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android." else "Printer ditemukan: ${devices.size}"
-        } catch (error: Exception) { status.text = "Izin Bluetooth diperlukan: ${error.message}" }
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW || intent.data == null) return
-        try {
-            val receipt = Receipt.fromDeepLink(intent.data!!)
-            if (receipt.id.isBlank()) error("ID transaksi wajib ada")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                pendingReceipt = receipt
-                requestBtPermission()
-                return
-            }
-            enqueueReceipt(receipt)
-        } catch (error: Exception) { status.text = "Data cetak tidak valid: ${error.message}" }
-    }
-
-    private fun enqueueReceipt(receipt: Receipt, manualRetry: Boolean = false, parentJobId: String? = null) {
-        val jobId = store.enqueue(receipt, parentJobId, manualRetry)
-        if (jobId == null) {
-            status.text = "Transaksi ${receipt.id} sudah memiliki riwayat pekerjaan. Gunakan Tinjau pekerjaan bermasalah untuk cetak ulang dengan konfirmasi."
-            store.addDiagnostic(receipt.id, "DUPLICATE", "Permintaan cetak otomatis ditolak karena receipt_id sudah memiliki pekerjaan")
-            postCallbackSafely(receipt, "DUPLICATE", "Receipt ID sudah memiliki pekerjaan; cetak otomatis dicegah", null)
-            refreshHistory()
-            return
+        } catch (error: Exception) {
+            status.text = "Izin Bluetooth diperlukan: ${error.message}"
         }
-        status.text = "Transaksi ${receipt.id} masuk antrean."
-        worker.execute { postCallbackSafely(receipt, "QUEUED", "Masuk antrean cetak", null) }
-        refreshHistory()
-        processNext()
-    }
-
-    private fun processNext() {
-        if (!activityReady || processing) return
-        val device = selected()
-        if (device == null) {
-            status.text = "Pilih/pair printer Bluetooth. Antrean QUEUED tetap tersimpan dan tidak dihapus."
-            return
-        }
-        val job = store.claimNextQueued() ?: return
-        processing = true
-        status.text = "Mencetak ${job.receipt.id}..."
-        refreshHistory()
-        worker.execute {
-            val printerLabel = device.name ?: device.address
-            postCallbackSafely(job.receipt, "PRINTING", "Proses cetak dimulai", printerLabel)
-            try {
-                printer.send(device, EscPosEncoder.encode(job.receipt))
-                store.setStatus(job, "SUCCESS", "Data struk terkirim ke $printerLabel; keluaran kertas tidak dapat dikonfirmasi oleh Bluetooth")
-                store.saveLastReceipt(job.receipt)
-                postCallbackSafely(job.receipt, "SUCCESS", "Data struk terkirim melalui Bluetooth", printerLabel)
-                runOnUiThread {
-                    processing = false
-                    status.text = "Pengiriman selesai: ${job.receipt.id}"
-                    refreshHistory()
-                    processNext()
-                }
-            } catch (error: Exception) {
-                val state = (error as? BluetoothPrintException)?.printStatus ?: "FAILED"
-                val detail = error.message ?: "Koneksi Bluetooth gagal"
-                store.setStatus(job, state, detail)
-                postCallbackSafely(job.receipt, state, detail, printerLabel)
-                runOnUiThread {
-                    processing = false
-                    status.text = "$state: ${job.receipt.id}. Periksa struk fisik sebelum mencoba ulang."
-                    refreshHistory()
-                    processNext()
-                    if (state == "PARTIAL" || state == "UNKNOWN") showReviewPrompt(job)
-                }
-            }
-        }
-    }
-
-    private fun selected(): BluetoothDevice? = devices.getOrNull(spinner.selectedItemPosition)
-
-    private fun showReviewPrompt(job: StoredPrintJob) {
-        AlertDialog.Builder(this)
-            .setTitle("Periksa hasil pencetakan")
-            .setMessage("Pekerjaan ${job.receipt.id} terputus saat mencetak. Sebagian atau seluruh struk mungkin sudah keluar. Periksa kertas terlebih dahulu. Cetak ulang hanya jika Anda yakin diperlukan.")
-            .setNegativeButton("Nanti", null)
-            .setPositiveButton("Tinjau cetak ulang") { _, _ -> confirmRetry(job) }
-            .show()
     }
 
     private fun reviewProblemJobs() {
@@ -193,7 +152,7 @@ class MainActivity : Activity() {
             .setTitle("Konfirmasi cetak ulang")
             .setMessage("Cetak ulang ${job.receipt.id}? Pastikan printer sudah tersambung dan periksa apakah struk sebelumnya sudah tercetak. Percobaan baru akan dibuat tanpa menghapus riwayat lama.")
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Ya, cetak ulang") { _, _ -> enqueueReceipt(job.receipt, manualRetry = true, parentJobId = job.jobId) }
+            .setPositiveButton("Ya, cetak ulang") { _, _ -> PrintForegroundService.retry(this, job) }
             .show()
     }
 
@@ -207,21 +166,8 @@ class MainActivity : Activity() {
             .setTitle("Cetak ulang transaksi?")
             .setMessage("Cetak ulang ${receipt.id}? Ini akan membuat pekerjaan baru dan mempertahankan riwayat sebelumnya.")
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Cetak ulang") { _, _ -> enqueueReceipt(receipt, manualRetry = true) }
+            .setPositiveButton("Cetak ulang") { _, _ -> PrintForegroundService.retry(this, receipt, null) }
             .show()
-    }
-
-    private fun postCallbackSafely(receipt: Receipt, state: String, detail: String, printerName: String?) {
-        if (receipt.callbackUrl.isNullOrBlank()) {
-            store.addDiagnostic(receipt.id, "CALLBACK_SKIPPED", "callback_url tidak dikonfigurasi")
-            return
-        }
-        try {
-            store.enqueueCallback(receipt, state, detail, printerName)
-            CallbackRetryScheduler.enqueue(applicationContext)
-        } catch (error: Exception) {
-            store.addDiagnostic(receipt.id, "CALLBACK_QUEUE_ERROR", error.message ?: "Gagal menyimpan callback lokal")
-        }
     }
 
     private fun printTest() {
@@ -230,15 +176,17 @@ class MainActivity : Activity() {
             items = listOf(ReceiptLine("Cetak uji", "1", "1.000", "1.000")), subtotal = "1.000", discount = "0", tax = "0",
             grandTotal = "1.000", payment = "Tunai", footer = "Printer siap"
         )
-        enqueueReceipt(receipt)
+        PrintForegroundService.enqueue(this, receipt)
     }
 
-    private fun refreshHistory() { if (::history.isInitialized) history.text = store.historyText() }
+    private fun refreshHistory() {
+        if (::history.isInitialized) history.text = store.historyText()
+        if (::status.isInitialized && !store.hasQueuedJobs()) status.text = "Antrean siap • ${devices.size} printer ditemukan"
+    }
 
-    override fun onDestroy() {
-        activityReady = false
-        super.onDestroy()
-        worker.shutdown()
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized) refreshHistory()
     }
 
     companion object { private const val REQUEST_BT_PERMISSION = 44 }
