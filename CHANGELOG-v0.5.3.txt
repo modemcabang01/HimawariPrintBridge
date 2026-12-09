@@ -1,0 +1,8 @@
+Himawari Print Bridge v0.5.3 - Stabilization Build
+
+- Memperbaiki pemetaan status error USB di PrintForegroundService agar UsbPrintException.printStatus diteruskan ke PrintStore dan callback.
+- versionName diselaraskan ke 0.5.3; versionCode 53.
+- README dan dokumentasi Web POS diperbarui.
+- Paket Web POS hanya menyertakan config.example.php; config.php asli/rahasia dihilangkan.
+- Database SQLite pengujian dihilangkan dari paket; skema dan bootstrap tetap tersedia.
+- Tidak menambahkan dukungan LAN atau Wi-Fi.

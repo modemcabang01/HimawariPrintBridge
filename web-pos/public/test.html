@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Himawari Callback Test 0.4.1</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#18212f}
+input,button{font:inherit;padding:10px;margin:5px 0;width:100%;box-sizing:border-box}
+button{cursor:pointer}pre{background:#f2f4f7;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+small{color:#596579}
+</style>
+</head>
+<body>
+<h1>Himawari Callback Test 0.4.1</h1>
+<p>Halaman ini untuk menguji endpoint PHP dan SQLite tanpa menghubungkan Firebird.</p>
+<label>Bridge token</label>
+<input id="token" type="password" placeholder="Masukkan token dari config.php">
+<label>Receipt ID</label>
+<input id="receipt" value="INV-TEST-001">
+<label>Status</label>
+<select id="status">
+<option>QUEUED</option><option>PRINTING</option><option>SUCCESS</option><option>FAILED</option><option>DUPLICATE</option>
+</select>
+<label>Pesan (opsional)</label>
+<input id="message" value="Tes callback dari browser">
+<button id="send">Kirim callback test</button>
+<button id="read">Baca status / riwayat</button>
+<pre id="result">Hasil akan tampil di sini.</pre>
+<small>Token hanya dikirim sebagai header X-Bridge-Token. Gunakan hanya di jaringan LAN pengujian.</small>
+<script>
+const result = document.getElementById('result');
+const token = () => document.getElementById('token').value;
+const receipt = () => document.getElementById('receipt').value.trim();
+document.getElementById('send').addEventListener('click', async () => {
+  const payload = {
+    receipt_id: receipt(),
+    status: document.getElementById('status').value,
+    message: document.getElementById('message').value,
+    timestamp: new Date().toISOString()
+  };
+  try {
+    const response = await fetch('/print-callback.php', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','X-Bridge-Token':token()},
+      body: JSON.stringify(payload)
+    });
+    result.textContent = 'HTTP ' + response.status + '\n' + JSON.stringify(await response.json(), null, 2);
+  } catch (e) { result.textContent = String(e); }
+});
+document.getElementById('read').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/print-status.php?receipt_id=' + encodeURIComponent(receipt()), {
+      headers: {'X-Bridge-Token':token()}
+    });
+    result.textContent = 'HTTP ' + response.status + '\n' + JSON.stringify(await response.json(), null, 2);
+  } catch (e) { result.textContent = String(e); }
+});
+</script>
+</body>
+</html>

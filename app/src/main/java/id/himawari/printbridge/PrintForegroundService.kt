@@ -104,8 +104,12 @@ class PrintForegroundService : Service() {
                         queueCallback(job.receipt, "SUCCESS", "Data struk terkirim melalui $transport", printerLabel)
                         updateNotification("Selesai: ${job.receipt.id}")
                     } catch (error: Exception) {
-                        val state = (error as? BluetoothPrintException)?.printStatus ?: "FAILED"
-                        val detail = error.message ?: "Koneksi Bluetooth gagal"
+                        val state = when (error) {
+                            is BluetoothPrintException -> error.printStatus
+                            is UsbPrintException -> error.printStatus
+                            else -> "FAILED"
+                        }
+                        val detail = error.message ?: "Kesalahan komunikasi printer $transport"
                         store.setStatus(job, state, detail)
                         queueCallback(job.receipt, state, detail, printerLabel)
                         updateNotification("$state: ${job.receipt.id}. Buka aplikasi untuk meninjau.")

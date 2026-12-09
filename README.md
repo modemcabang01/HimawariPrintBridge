@@ -1,54 +1,38 @@
-# Himawari Print Bridge v0.4.2 — Foreground Print Service (GitHub Actions source)
+# Himawari Print Bridge v0.5.3 — Stabilization Build
 
-## Tujuan
-v0.4.2 mempertahankan antrean cetak SQLite Android, callback outbox + WorkManager, anti-duplicate, manual retry, dan riwayat dari v0.4.1. Pemrosesan cetak dipindahkan dari `MainActivity` ke Android Foreground Service bertipe `connectedDevice`.
+Himawari Print Bridge menghubungkan Web POS Android ke printer struk ESC/POS melalui Bluetooth Classic SPP atau USB OTG. Paket ini mempertahankan antrean cetak lokal, callback outbox, retry callback melalui WorkManager, dan pencegahan transaksi duplikat.
 
-## Perubahan v0.4.2
-- Deep link `himawariprint://print?...` diarahkan ke `PrintEntryActivity` transparan. Activity ini memvalidasi payload, meminta izin Bluetooth bila perlu, memulai `PrintForegroundService`, lalu menutup dirinya. Halaman utama tidak dibuka untuk setiap cetak.
-- `PrintForegroundService` memproses antrean SQLite secara serial di foreground service dan menampilkan notifikasi proses cetak.
-- Pilihan printer disimpan berdasarkan alamat Bluetooth. Jika belum ada pilihan tersimpan, service memakai printer paired pertama; buka halaman utama untuk memilih printer yang benar.
-- Halaman utama tetap menjadi pusat pilihan printer, cetak tes, cetak ulang terakhir, tinjau pekerjaan bermasalah, dan riwayat.
-- Judul diberi jarak atas tambahan agar turun dari status bar. Tombol Info menampilkan `Copyright © Himawari-hub 2026`.
-- Retry callback WorkManager tetap terpisah dari pencetakan; callback retry tidak mencetak ulang struk.
+## Ruang lingkup
+- Bluetooth Classic SPP.
+- USB Host / OTG dengan endpoint USB Bulk OUT; USB attachment chooser menggunakan identitas perangkat yang telah diuji (VID 10473, PID 649).
+- ESC/POS, antrean cetak SQLite, callback PHP, retry callback, dan manual retry.
+- Tidak mencakup LAN atau Wi-Fi.
 
-## Kompatibilitas data
-- Nama database Android tetap `himawari_print_jobs.db`, versi schema tetap 2. Tidak ada migrasi destruktif pada v0.4.2.
-- Data SharedPreferences `printbridge`, termasuk riwayat ID cetak lama dan pilihan printer, dipertahankan.
-- Job `PRINTING` yang tertinggal saat proses service dibuat ulang ditandai `UNKNOWN`; tidak otomatis dicetak ulang untuk mencegah struk ganda.
-- Pekerjaan `FAILED`, `PARTIAL`, dan `UNKNOWN` tetap harus di-retry melalui konfirmasi pengguna.
+## Perubahan v0.5.3
+- Memetakan `UsbPrintException.printStatus` ke status pekerjaan cetak, termasuk `FAILED` dan `PARTIAL`, bukan selalu mengubahnya menjadi `FAILED`.
+- Menyelaraskan `versionName` menjadi `0.5.3` dan `versionCode` menjadi 53.
+- Memperbarui dokumentasi untuk Bluetooth dan USB OTG.
+- Memindahkan konfigurasi server rahasia ke `web-pos/config.example.php`; file `web-pos/config.php` tidak disertakan.
+- Menghapus database SQLite pengujian dari paket. Database dibuat otomatis saat endpoint server dijalankan.
 
-## Izin Android
-- Bluetooth Connect diperlukan pada Android 12+.
-- Foreground Service `connectedDevice` memerlukan izin `FOREGROUND_SERVICE` dan `FOREGROUND_SERVICE_CONNECTED_DEVICE` pada Android modern.
-- Cetak dari browser dimulai oleh deep-link yang dibuka melalui interaksi pengguna. Pembatasan Android/OEM dapat membatasi start service dari kondisi tertentu, terutama setelah force-stop atau optimasi baterai.
-- Notifikasi foreground service menunjukkan pekerjaan cetak sedang berjalan. Jangan force-stop aplikasi selama cetak.
+## Build Android melalui GitHub Actions
+1. Unggah isi folder proyek ini ke repository GitHub.
+2. Jalankan workflow **Android APK** melalui Actions.
+3. Unduh artifact `HimawariPrintBridge-debug`.
+4. APK workflow ini adalah debug build untuk pengujian, bukan APK release bertanda tangan produksi.
 
-## Build
-- Build dilakukan melalui GitHub Actions (`.github/workflows/android.yml`).
-- Workflow menghasilkan `app-debug.apk`.
-- Source ZIP ini belum dikompilasi atau diuji pada GitHub Actions maupun iQOO 13/RPP02N. Build dan tes fisik wajib dilakukan sebelum mengganti APK v0.4.1.
+## Instalasi Web POS / FrankenPHP
+1. Ikuti `web-pos/README.txt`.
+2. Salin `web-pos/config.example.php` menjadi `web-pos/config.php` pada server.
+3. Isi token acak rahasia sendiri. Jangan commit atau membagikan `config.php`.
+4. Pastikan document root mengarah ke `web-pos/public` dan ekstensi `pdo_sqlite` aktif.
 
-## Urutan uji wajib
-1. Build APK v0.4.2 di GitHub Actions; jika gagal, jangan install.
-2. Install di iQOO 13 di atas v0.4.1 tanpa menghapus data aplikasi. Pastikan package ID tetap `id.himawari.printbridge`.
-3. Buka aplikasi utama sekali, beri izin Bluetooth, pilih PUTIAN RPP02N di spinner, dan pastikan pilihan tersimpan.
-4. Kembali ke browser dan kirim satu transaksi uji baru dengan `callback_url`, `callback_token`, dan `receipt_id`.
-5. Pastikan halaman utama tidak muncul saat perintah cetak dari browser. Notifikasi foreground service muncul selama cetak dan struk keluar satu kali.
-6. Periksa QUEUED → PRINTING → SUCCESS dan callback pending kembali 0.
-7. Uji browser deep-link saat aplikasi ditutup (bukan force-stop), printer offline, retry manual, duplicate, callback offline/online, serta reboot.
-8. Simpan v0.4.1 sebagai APK rollback sampai semua tes lulus.
+## Catatan keandalan cetak
+- `SUCCESS` berarti data berhasil ditulis ke transport printer; bukan konfirmasi sensor kertas.
+- `PARTIAL` atau `UNKNOWN` memerlukan pemeriksaan struk fisik sebelum retry manual.
+- Pekerjaan yang terputus ketika `PRINTING` dipulihkan sebagai `UNKNOWN` dan tidak dicetak ulang otomatis untuk mencegah struk ganda.
+- Callback retry tidak mencetak ulang struk.
+- WorkManager mengikuti penjadwalan Android; waktu retry tidak dijamin real-time.
 
-## Catatan keselamatan
-- `SUCCESS` berarti data berhasil ditulis/flush ke Bluetooth socket, bukan konfirmasi sensor kertas.
-- Jika koneksi terputus setelah penulisan dimulai, status dapat menjadi PARTIAL/UNKNOWN. Periksa kertas sebelum retry manual.
-- Tes ini tidak menyentuh Firebird 5. Callback tetap menggunakan endpoint PHP dan SQLite uji yang sudah ada.
-- WorkManager dapat menunda callback retry karena kebijakan baterai Android; waktu retry bukan jaminan real-time.
-
-
-## v0.5.0 USB OTG (beta)
-
-Adds Android USB host printing for devices exposing a USB bulk OUT endpoint. Connect the RPP02N USB Type-B port through a suitable USB printer cable and OTG adapter, open the app, choose **Cari / gunakan printer USB OTG**, grant USB permission, then run a test print. Bluetooth remains available through **Gunakan Bluetooth**. USB compatibility depends on the printer USB interface/protocol; this beta has not yet been validated on the physical RPP02N.
-
-
-### USB attachment chooser (build 51)
-The manifest now registers the RPP02N USB identity detected during field testing (VID 10473, PID 649). When this printer is attached, Android can offer Himawari Print Bridge alongside other compatible apps. Choose Himawari in the Android chooser; Android may ask for USB access. The filter is intentionally specific to the tested VID/PID and does not claim support for every USB printer.
+## Pengujian perangkat
+Source ini perlu dibangun melalui GitHub Actions dan diuji ulang pada perangkat Android serta printer fisik sebelum dinyatakan rilis stabil. Pengujian sebelumnya pada iQOO 13 dan PUTIAN RPP02N menjadi baseline, tetapi perubahan v0.5.3 tetap memerlukan regression test.
