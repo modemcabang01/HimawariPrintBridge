@@ -26,6 +26,8 @@ class BluetoothPrinter(@Suppress("UNUSED_PARAMETER") context: Context) {
     @Suppress("MissingPermission")
     fun send(device: BluetoothDevice, bytes: ByteArray) {
         require(bytes.isNotEmpty()) { "Data struk kosong" }
+        // Pencarian perangkat yang sedang berjalan memperlambat/menggagalkan connect().
+        try { BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery() } catch (_: Exception) { }
         try {
             sendUsingSocket(device.createRfcommSocketToServiceRecord(spp), bytes)
             return

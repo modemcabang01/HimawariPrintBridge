@@ -8,13 +8,14 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.util.UUID
 
- data class PendingCallback(
+data class PendingCallback(
     val callbackId: String,
     val receipt: Receipt,
     val status: String,
     val detail: String,
     val printer: String?,
-    val attempts: Int
+    val attempts: Int,
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 data class StoredPrintJob(
@@ -26,7 +27,22 @@ data class StoredPrintJob(
     val parentJobId: String?
 )
 
-class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db", null, 2) {
+/**
+ * Satu instance bersama untuk seluruh proses (service, worker, activity), agar @Synchronized
+ * benar-benar saling mengunci dan tidak ada beberapa koneksi SQLite yang berebut tulis.
+ * Pemanggilan lama `PrintStore(context)` tetap berfungsi lewat operator invoke di companion.
+ */
+class PrintStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db", null, 2) {
+    companion object {
+        @Volatile private var shared: PrintStore? = null
+        operator fun invoke(context: Context): PrintStore =
+            shared ?: synchronized(this) {
+                shared ?: PrintStore(context.applicationContext).also { shared = it }
+            }
+        private const val KEEP_DAYS_DELIVERED = 14L
+        private const val KEEP_EVENTS = 2000
+    }
+
     private val prefs = ctx.getSharedPreferences("printbridge", Context.MODE_PRIVATE)
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -109,6 +125,12 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
     @Synchronized
     fun enqueue(receipt: Receipt, parentJobId: String? = null, manualRetry: Boolean = false): String? {
         val db = writableDatabase
+        if (manualRetry && parentJobId != null) {
+            // Cegah klik ganda "cetak ulang" membuat dua pekerjaan dari induk yang sama.
+            val parent = db.rawQuery("SELECT status FROM print_jobs WHERE job_id=?", arrayOf(parentJobId))
+            val st = parent.use { if (it.moveToFirst()) it.getString(0) else null }
+            if (st == "RETRY_QUEUED") return null
+        }
         if (!manualRetry) {
             val printed = db.rawQuery("SELECT 1 FROM printed_receipts WHERE receipt_id=? LIMIT 1", arrayOf(receipt.id))
             val wasPrinted = printed.use { it.moveToFirst() }
@@ -219,7 +241,7 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
     @Synchronized
     fun pendingCallbacks(limit: Int = 50): List<PendingCallback> {
         val c = readableDatabase.rawQuery(
-            "SELECT callback_id, receipt_json, status, detail, printer, attempts FROM callback_outbox WHERE delivered_at IS NULL ORDER BY created_at ASC LIMIT ?",
+            "SELECT callback_id, receipt_json, status, detail, printer, attempts, created_at FROM callback_outbox WHERE delivered_at IS NULL ORDER BY created_at ASC LIMIT ?",
             arrayOf(limit.toString())
         )
         return c.use { cur ->
@@ -227,7 +249,7 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
                 while (cur.moveToNext()) add(PendingCallback(
                     cur.getString(0), Receipt.fromJson(JSONObject(cur.getString(1))),
                     cur.getString(2), cur.getString(3),
-                    if (cur.isNull(4)) null else cur.getString(4), cur.getInt(5)
+                    if (cur.isNull(4)) null else cur.getString(4), cur.getInt(5), cur.getLong(6)
                 ))
             }
         }
@@ -255,6 +277,27 @@ class PrintStore(ctx: Context) : SQLiteOpenHelper(ctx, "himawari_print_jobs.db",
         }
         writableDatabase.update("callback_outbox", values, "callback_id=? AND delivered_at IS NULL", arrayOf(callback.callbackId))
         addDiagnostic(callback.receipt.id, "CALLBACK_FAILED", "${callback.status} • percobaan ${callback.attempts + 1}: ${error.take(300)}")
+    }
+
+    /** Callback yang tidak mungkin berhasil (token salah, 4xx, terlalu banyak percobaan) ditutup agar tidak mengulang selamanya. */
+    @Synchronized
+    fun markCallbackAbandoned(callback: PendingCallback, reason: String) {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("delivered_at", now); put("updated_at", now)
+            put("last_error", ("DITINGGALKAN: " + reason).take(500))
+        }
+        writableDatabase.update("callback_outbox", values, "callback_id=? AND delivered_at IS NULL", arrayOf(callback.callbackId))
+        addDiagnostic(callback.receipt.id, "CALLBACK_ABANDONED", "${callback.status} • dihentikan: ${reason.take(300)}")
+    }
+
+    /** Hapus callback terkirim yang lama dan batasi tabel riwayat agar database tidak membengkak. */
+    @Synchronized
+    fun prune() {
+        val db = writableDatabase
+        val cutoff = System.currentTimeMillis() - KEEP_DAYS_DELIVERED * 24L * 3600L * 1000L
+        db.delete("callback_outbox", "delivered_at IS NOT NULL AND delivered_at < ?", arrayOf(cutoff.toString()))
+        db.execSQL("DELETE FROM print_events WHERE event_id <= (SELECT COALESCE(MAX(event_id),0) FROM print_events) - $KEEP_EVENTS")
     }
 
     @Synchronized

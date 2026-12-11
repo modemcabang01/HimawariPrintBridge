@@ -1,0 +1,17 @@
+Himawari Print Bridge v0.5.4 (versionCode 54)
+
+Fitur
+- Struk jadi dari TelokaPos (field "text"/"lines") dicetak apa adanya (encodeRaw).
+- Build RELEASE bertanda-tangan lewat GitHub Actions (tag v*), minify R8 + shrink resources.
+
+Perbaikan
+- PrintStore kini satu instance bersama (sebelumnya tiap Service/Worker/Activity membuat koneksi sendiri sehingga @Synchronized tidak saling mengunci).
+- Callback: kegagalan permanen (HTTP 4xx selain 408/429, URL bukan http/https) dan >40 percobaan ditutup, tidak mengulang selamanya; callback terkirim >14 hari dan riwayat >2000 baris dipangkas.
+- Callback memakai waktu kejadian asli (occurred_at), bukan waktu kirim ulang; redirect HTTP tidak diikuti.
+- Bluetooth: cancelDiscovery() sebelum connect; tidak lagi mencetak ke perangkat pair pertama (mis. headset) bila printer pilihan tidak ditemukan.
+- USB: PendingIntent izin USB MUTABLE di Android 12+ (IMMUTABLE membuat izin terbaca ditolak); printer diingat lewat VID:PID, bukan nama device yang berubah tiap dicolok.
+- Foreground service tidak crash (SecurityException/ForegroundServiceStartNotAllowed) bila izin belum ada; struk tetap disimpan di antrean.
+- Klik ganda "Cetak ulang" tidak lagi membuat dua pekerjaan.
+- Izin Bluetooth ditolak di deep link kini tercatat di riwayat.
+- Android 13+: meminta POST_NOTIFICATIONS. Android 15 (edge-to-edge): UI memakai window insets.
+- Manifest: allowBackup=false (database & token tidak ikut backup), BOOT receiver exported=false.

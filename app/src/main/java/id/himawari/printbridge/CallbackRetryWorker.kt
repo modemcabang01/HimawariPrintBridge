@@ -31,8 +31,11 @@ object CallbackRetryScheduler {
 }
 
 class CallbackRetryWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    private companion object { const val MAX_ATTEMPTS = 40 }
+
     override fun doWork(): Result {
         val store = PrintStore(applicationContext)
+        try { store.prune() } catch (_: Exception) { }
         val pending = store.pendingCallbacks(50)
         if (pending.isEmpty()) return Result.success()
 
@@ -41,9 +44,15 @@ class CallbackRetryWorker(context: Context, params: WorkerParameters) : Worker(c
             try {
                 CallbackClient.post(event)
                 store.markCallbackDelivered(event)
+            } catch (error: CallbackPermanentException) {
+                store.markCallbackAbandoned(event, error.message ?: "ditolak server")
             } catch (error: Exception) {
-                hadFailure = true
-                store.markCallbackFailed(event, error.message ?: error.javaClass.simpleName)
+                if (event.attempts + 1 >= MAX_ATTEMPTS) {
+                    store.markCallbackAbandoned(event, "melebihi $MAX_ATTEMPTS percobaan: ${error.message}")
+                } else {
+                    hadFailure = true
+                    store.markCallbackFailed(event, error.message ?: error.javaClass.simpleName)
+                }
             }
         }
         return if (hadFailure || store.hasPendingCallbacks()) Result.retry() else Result.success()

@@ -26,7 +26,11 @@ data class Receipt(
     val footer: String,
     val callbackUrl: String? = null,
     val requestId: String = "",
-    val callbackToken: String? = null
+    val callbackToken: String? = null,
+    /** v0.5.4: teks struk jadi dari TelokaPos (tata letak penuh). Bila ada, dicetak apa adanya. */
+    val text: String? = null,
+    /** v0.5.4: baris bergaya [{t, b, s}] sebagai string JSON; didahulukan dari text. */
+    val lines: String? = null
 ) {
     fun toJson(): JSONObject {
         val itemArray = JSONArray()
@@ -54,6 +58,8 @@ data class Receipt(
             .put("callback_url", callbackUrl ?: JSONObject.NULL)
             .put("request_id", requestId)
             .put("callback_token", callbackToken ?: JSONObject.NULL)
+            .put("text", text ?: JSONObject.NULL)
+            .put("lines", lines?.let { JSONArray(it) } ?: JSONObject.NULL)
     }
 
     companion object {
@@ -99,7 +105,9 @@ data class Receipt(
                 footer = obj.optString("footer", "Terima kasih"),
                 callbackUrl = optionalString("callback_url"),
                 requestId = optionalString("request_id") ?: receiptId,
-                callbackToken = optionalString("callback_token")
+                callbackToken = optionalString("callback_token"),
+                text = optionalString("text"),
+                lines = obj.optJSONArray("lines")?.toString()
             )
         }
     }

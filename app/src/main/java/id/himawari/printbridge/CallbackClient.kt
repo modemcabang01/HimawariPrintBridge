@@ -7,10 +7,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Kegagalan permanen: mengulang tidak akan membantu (mis. token ditolak, URL tidak valid). */
+class CallbackPermanentException(message: String) : Exception(message)
+
 object CallbackClient {
     fun post(event: PendingCallback): String {
         val endpoint = event.receipt.callbackUrl
-            ?: throw IllegalStateException("callback_url tidak dikonfigurasi")
+            ?: throw CallbackPermanentException("callback_url tidak dikonfigurasi")
+        val scheme = endpoint.substringBefore(':', "").lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") throw CallbackPermanentException("callback_url harus http/https")
 
         val payload = JSONObject()
             .put("event", "print.status")
@@ -22,7 +27,7 @@ object CallbackClient {
             .put("printer", event.printer ?: JSONObject.NULL)
             .put(
                 "occurred_at",
-                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date())
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(event.createdAt))
             )
             .toString()
 
@@ -32,6 +37,7 @@ object CallbackClient {
             connection.connectTimeout = 5000
             connection.readTimeout = 5000
             connection.doOutput = true
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
             event.receipt.callbackToken?.let { connection.setRequestProperty("X-Bridge-Token", it) }
@@ -42,7 +48,12 @@ object CallbackClient {
             val code = connection.responseCode
             val responseStream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = responseStream?.bufferedReader()?.use { it.readText().take(1000) }.orEmpty()
-            if (code !in 200..299) throw IllegalStateException("HTTP $code $response")
+            if (code !in 200..299) {
+                val msg = "HTTP $code $response"
+                // 4xx (selain 408/429) = permintaan ditolak server; mengulang percuma.
+                if (code in 400..499 && code != 408 && code != 429) throw CallbackPermanentException(msg)
+                throw IllegalStateException(msg)
+            }
             val json = try { JSONObject(response) } catch (_: Exception) {
                 throw IllegalStateException("Respons callback bukan JSON valid")
             }

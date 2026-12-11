@@ -36,12 +36,23 @@ class PrintForegroundService : Service() {
         // jobs become UNKNOWN and are never automatically reprinted.
         store.recoverInterruptedJobs()
         createNotificationChannel()
-        startInForeground("Menyiapkan antrean cetak…")
+        if (!safeStartInForeground("Menyiapkan antrean cetak…")) { stopSelf(); return }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
-        startInForeground("Menyiapkan antrean cetak…")
+        if (!::store.isInitialized || !safeStartInForeground("Menyiapkan antrean cetak…")) {
+            // Tanpa foreground tetap simpan struk ke antrean agar tidak hilang; dicetak saat aplikasi dibuka.
+            if (::store.isInitialized) handleIntent(intent)
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        handleIntent(intent)
+        drainQueue()
+        return START_NOT_STICKY
+    }
+
+    private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             ACTION_ENQUEUE -> {
                 val raw = intent.getStringExtra(EXTRA_RECEIPT_JSON)
@@ -64,8 +75,6 @@ class PrintForegroundService : Service() {
             }
             ACTION_DRAIN, null -> Unit
         }
-        drainQueue()
-        return START_NOT_STICKY
     }
 
     private fun enqueueReceipt(receipt: Receipt, manualRetry: Boolean, parentJobId: String?) {
@@ -132,7 +141,9 @@ class PrintForegroundService : Service() {
     private fun resolveUsbPrinter(): android.hardware.usb.UsbDevice? {
         val manager = getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
         val selected = PrinterPrefs.selectedUsbDevice(this)
-        val device = manager.deviceList.values.firstOrNull { it.deviceName == selected } ?: return null
+        val selectedId = PrinterPrefs.selectedUsbId(this)
+        val device = manager.deviceList.values.firstOrNull { selectedId != null && "${it.vendorId}:${it.productId}" == selectedId }
+            ?: manager.deviceList.values.firstOrNull { it.deviceName == selected } ?: return null
         return if (manager.hasPermission(device)) device else null
     }
 
@@ -150,7 +161,8 @@ class PrintForegroundService : Service() {
         val paired = adapter.bondedDevices ?: return null
         if (paired.isEmpty()) return null
         val saved = PrinterPrefs.selectedAddress(this)
-        return paired.firstOrNull { it.address == saved } ?: paired.firstOrNull()
+        // Jangan diam-diam mencetak ke perangkat lain (mis. headset) bila printer pilihan tidak ada.
+        return if (saved != null) paired.firstOrNull { it.address == saved } else paired.firstOrNull()
     }
 
     private fun queueCallback(receipt: Receipt, state: String, detail: String, printerName: String?) {
@@ -185,6 +197,14 @@ class PrintForegroundService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
+    }
+
+    /** Android 14+ melempar SecurityException bila izin Bluetooth/USB belum ada; jangan sampai aplikasi crash. */
+    private fun safeStartInForeground(message: String): Boolean = try {
+        startInForeground(message); true
+    } catch (error: Exception) {
+        try { PrintStore(applicationContext).addDiagnostic("(service)", "FOREGROUND_FAILED", error.message ?: error.javaClass.simpleName) } catch (_: Exception) { }
+        false
     }
 
     private fun startInForeground(message: String) {
@@ -242,8 +262,13 @@ class PrintForegroundService : Service() {
         }
 
         private fun start(context: Context, intent: Intent) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-            else context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+            } catch (error: Exception) {
+                // Mis. ForegroundServiceStartNotAllowedException; antrean tetap tersimpan dan dilanjutkan saat aplikasi dibuka.
+                try { PrintStore(context).addDiagnostic("(service)", "SERVICE_START_FAILED", error.message ?: error.javaClass.simpleName) } catch (_: Exception) { }
+            }
         }
     }
 }

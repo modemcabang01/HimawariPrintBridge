@@ -23,7 +23,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : Activity() {
     private lateinit var printer: BluetoothPrinter
@@ -67,25 +69,35 @@ class MainActivity : Activity() {
 
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         if (manager.hasPermission(device)) {
-            PrinterPrefs.selectUsb(this, device.deviceName)
+            PrinterPrefs.selectUsb(this, device)
             status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}. Transport USB aktif."
             PrintForegroundService.drain(this)
         } else {
             val permissionIntent = PendingIntent.getBroadcast(
                 this, 501, Intent(usbPermissionAction).setPackage(packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                usbPendingFlags()
             )
             manager.requestPermission(device, permissionIntent)
             status.text = "Meminta izin akses printer USB…"
         }
     }
 
+    /** Dialog izin USB mengisi extra ke PendingIntent, jadi wajib MUTABLE di Android 12+ (IMMUTABLE membuat izin selalu terbaca ditolak). */
+    private fun usbPendingFlags(): Int =
+        PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(34), dp(18), dp(16)) // Lower title below status bar.
+            setPadding(dp(18), dp(34), dp(18), dp(16))
+        }
+        // targetSdk 35 memaksa edge-to-edge: pakai inset sistem agar judul/tombol tidak tertutup status & navigation bar.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(dp(18) + bars.left, dp(12) + bars.top, dp(18) + bars.right, dp(16) + bars.bottom)
+            WindowInsetsCompat.CONSUMED
         }
 
         val header = LinearLayout(this).apply {
@@ -144,16 +156,21 @@ class MainActivity : Activity() {
     }
 
     private fun requestBtPermission() {
+        val need = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BT_PERMISSION)
-        }
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.BLUETOOTH_CONNECT
+        // Android 13+: tanpa izin ini notifikasi status cetak tidak tampil.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.POST_NOTIFICATIONS
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), REQUEST_BT_PERMISSION)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_BT_PERMISSION) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            val btIndex = permissions.indexOf(Manifest.permission.BLUETOOTH_CONNECT)
+            val btOk = btIndex < 0 || grantResults.getOrNull(btIndex) == PackageManager.PERMISSION_GRANTED
+            if (btOk) {
                 loadDevices()
                 if (store.hasQueuedJobs()) PrintForegroundService.drain(this)
             } else status.text = "Izin Bluetooth diperlukan untuk memilih printer dan mencetak."
@@ -191,9 +208,10 @@ class MainActivity : Activity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(UsbManager.EXTRA_DEVICE) as? UsbDevice
             }
-            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) || (device != null && manager.hasPermission(device))
             if (device != null && granted) {
-                PrinterPrefs.selectUsb(this@MainActivity, device.deviceName)
+                PrinterPrefs.selectUsb(this@MainActivity, device)
                 status.text = "Printer USB dipilih: ${device.deviceName}. Transport USB aktif."
                 PrintForegroundService.drain(this@MainActivity)
             } else status.text = "Izin USB tidak diberikan."
@@ -220,11 +238,11 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Pilih perangkat USB").setItems(labels) { _, which ->
             val device = found[which]
             if (manager.hasPermission(device)) {
-                PrinterPrefs.selectUsb(this, device.deviceName)
+                PrinterPrefs.selectUsb(this, device)
                 status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}"
                 PrintForegroundService.drain(this)
             } else {
-                val permissionIntent = PendingIntent.getBroadcast(this, 501, Intent(usbPermissionAction).setPackage(packageName), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val permissionIntent = PendingIntent.getBroadcast(this, 501, Intent(usbPermissionAction).setPackage(packageName), usbPendingFlags())
                 manager.requestPermission(device, permissionIntent)
                 status.text = "Menunggu izin akses USB…"
             }
