@@ -17,12 +17,21 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.Button
+import android.animation.ObjectAnimator
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
+import android.view.animation.LinearInterpolator
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
+import java.util.Calendar
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -30,10 +39,34 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : Activity() {
     private lateinit var printer: BluetoothPrinter
     private lateinit var store: PrintStore
-    private lateinit var status: TextView
-    private lateinit var history: TextView
-    private lateinit var spinner: Spinner
+    private lateinit var statusView: TextView
+    private lateinit var toastView: TextView
+    private lateinit var pickerTitle: TextView
+    private lateinit var pickerAddress: TextView
+    private lateinit var pickerBadge: TextView
+    private lateinit var pickerChevron: TextView
+    private lateinit var pickerPanel: LinearLayout
+    private lateinit var pickerList: LinearLayout
+    private lateinit var pickerCount: TextView
+    private lateinit var btBtn: TextView
+    private lateinit var usbBtn: TextView
+    private lateinit var modeBtn: TextView
+    private lateinit var errorBadge: TextView
+    private lateinit var logList: LinearLayout
+    private lateinit var logCount: TextView
+    private lateinit var ribbon: TextView
+    private lateinit var chipRow: LinearLayout
     private var devices: List<BluetoothDevice> = emptyList()
+    private var selectedIdx = 0
+    private var activeFilter = "ALL"
+    private val toastHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Kode lama menulis `status.text = ...`; kini otomatis memperbarui baris status dan menampilkan toast bergaya tema. */
+    inner class StatusProxy {
+        var text: String = ""
+            set(value) { field = value; if (this@MainActivity::statusView.isInitialized) statusView.text = value; showToast(value) }
+    }
+    private val status = StatusProxy()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +102,7 @@ class MainActivity : Activity() {
 
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         if (manager.hasPermission(device)) {
-            PrinterPrefs.selectUsb(this, device)
+            PrinterPrefs.selectUsb(this, device); renderTransport()
             status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}. Transport USB aktif."
             PrintForegroundService.drain(this)
         } else {
@@ -88,71 +121,354 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    // ---------- Pembantu tampilan tema Sunflower ----------
+    private fun label(text: String, sp: Float, color: Int = Sun.BROWN, bold: Boolean = true, mono: Boolean = false): TextView = TextView(this).apply {
+        this.text = text; textSize = sp; setTextColor(color)
+        typeface = if (mono) Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+                   else Typeface.create("sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    private fun cartoonButton(text: String, top: Int, bottom: Int = top, sp: Float = 11.5f, onClick: () -> Unit): TextView = label(text, sp).apply {
+        gravity = Gravity.CENTER
+        background = Sun.cartoon(this@MainActivity, top, bottom)
+        setPadding(dp(10), dp(10), dp(10), dp(13))
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, weight: Float = 0f, top: Int = 0, start: Int = 0, end: Int = 0, bottom: Int = 0) =
+        LinearLayout.LayoutParams(w, h, weight).apply { setMargins(dp(start), dp(top), dp(end), dp(bottom)) }
+
+    private fun showToast(message: String) {
+        if (!::toastView.isInitialized) return
+        val now = Calendar.getInstance()
+        toastView.text = "● $message   ${"%02d:%02d:%02d".format(now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), now.get(Calendar.SECOND))}"
+        toastView.visibility = View.VISIBLE
+        toastView.alpha = 1f
+        toastHandler.removeCallbacksAndMessages(null)
+        toastHandler.postDelayed({ toastView.animate().alpha(0f).setDuration(200).withEndAction { toastView.visibility = View.GONE }.start() }, 2600)
+    }
+
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(34), dp(18), dp(16))
+        val frame = FrameLayout(this).apply { setBackgroundColor(Sun.CREAM) }
+        val scroll = ScrollView(this).apply { isFillViewport = false; clipChildren = false; clipToPadding = false }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
+        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        frame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        toastView = label("", 12f, Sun.CREAM).apply {
+            background = Sun.rounded(this@MainActivity, Sun.BROWN, 16f, 2f, Sun.PETAL)
+            setPadding(dp(16), dp(10), dp(16), dp(10)); visibility = View.GONE
         }
-        // targetSdk 35 memaksa edge-to-edge: pakai inset sistem agar judul/tombol tidak tertutup status & navigation bar.
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        frame.addView(toastView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(20)) })
+
+        // targetSdk 35 memaksa edge-to-edge: pakai inset sistem agar konten tidak tertutup status & navigation bar.
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(dp(18) + bars.left, dp(12) + bars.top, dp(18) + bars.right, dp(16) + bars.bottom)
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
+        WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
 
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        content.setPadding(dp(16), dp(10), dp(16), dp(20))
+
+        // ---- Header: maskot, judul, versi, tombol INFO ----
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val mascot = ImageView(this).apply { setImageResource(R.drawable.ic_sunflower_mascot) }
+        header.addView(mascot, LinearLayout.LayoutParams(dp(52), dp(52)))
+        ObjectAnimator.ofFloat(mascot, View.ROTATION, -3f, 3f).apply {
+            duration = 2000; repeatCount = ObjectAnimator.INFINITE; repeatMode = ObjectAnimator.REVERSE; interpolator = android.view.animation.AccelerateDecelerateInterpolator(); start()
         }
-        val title = TextView(this).apply {
-            text = "Himawari Print Bridge ${BuildConfig.VERSION_NAME}"
-            textSize = 22f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(Button(this).apply {
-            text = "Info"
-            minWidth = dp(64)
-            setOnClickListener { showInfo() }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(label("Himawari Print Bridge", 19f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        val verRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        verRow.addView(label("v${BuildConfig.VERSION_NAME}", 11f, mono = true).apply {
+            background = Sun.rounded(this@MainActivity, Color.parseColor("#80FFD23F"), 12f, 1f, Color.parseColor("#665C3A21")); setPadding(dp(8), dp(1), dp(8), dp(1))
         })
-        root.addView(header)
+        verRow.addView(label("POS Thermal", 11.5f, Sun.BROWN_LIGHT), lp(start = 6))
+        titleCol.addView(verRow, lp(top = 3))
+        header.addView(titleCol, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 8))
+        header.addView(cartoonButton("ⓘ INFO", Color.parseColor("#FFE066"), Sun.GOLD, 12f) { showInfo() }.apply { setPadding(dp(14), dp(8), dp(14), dp(11)) })
+        content.addView(header)
 
-        status = TextView(this).apply {
-            text = "Memulihkan antrean cetak…"
-            textSize = 16f
-            setPadding(0, dp(8), 0, dp(8))
+        // ---- Baris status antrean ----
+        val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        statusRow.addView(View(this).apply { background = Sun.oval(this@MainActivity, Sun.LEAF, 2f) }, LinearLayout.LayoutParams(dp(13), dp(13)))
+        statusView = label("Memulihkan antrean cetak…", 12.5f)
+        statusRow.addView(statusView, lp(start = 8))
+        content.addView(statusRow, lp(top = 12, start = 4, bottom = 10))
+
+        // ---- Kartu koneksi & printer ----
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false
+            background = Sun.rounded(this@MainActivity, Sun.TAN, 24f, 2f); setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        root.addView(status)
-        spinner = Spinner(this)
-        root.addView(spinner)
-        root.addView(actionButton("Muat ulang printer Bluetooth") { loadDevices(); PrintForegroundService.drain(this) })
-        root.addView(actionButton("Cari / gunakan printer USB OTG") { scanUsbPrinters() })
-        root.addView(actionButton("Gunakan Bluetooth") {
-            devices.getOrNull(spinner.selectedItemPosition)?.let { PrinterPrefs.selectBluetooth(this, it.address); status.text = "Transport aktif: Bluetooth"; PrintForegroundService.drain(this) }
-        })
-        root.addView(actionButton("Cetak tes") { printTest() })
-        root.addView(actionButton("Cetak ulang transaksi terakhir") { confirmReprintLast() })
-        root.addView(actionButton("Tinjau pekerjaan bermasalah") { reviewProblemJobs() })
-        root.addView(actionButton("Perbarui riwayat") { refreshHistory() })
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Sun.rounded(this@MainActivity, Color.parseColor("#99FDF5E2"), 18f, 2f, Color.parseColor("#735C3A21"), 6f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        outer.addView(inner)
 
-        history = TextView(this).apply { textSize = 12f; setPadding(0, dp(8), 0, 0) }
-        root.addView(ScrollView(this).apply { addView(history) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
+        val trigger = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isClickable = true
+            background = Sun.cartoon(this@MainActivity, Sun.CARD, Sun.CARD, 16f, 2f)
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+            setOnClickListener { onPickerTapped() }
+        }
+        trigger.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_flower_mini); setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = Sun.rounded(this@MainActivity, Sun.PALE_YELLOW, 10f, 2f)
+        }, LinearLayout.LayoutParams(dp(32), dp(32)))
+        val pickCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pickerTitle = label("Belum ada printer", 13.5f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        pickerAddress = label("", 10.5f, Sun.BROWN_LIGHT, mono = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        pickCol.addView(pickerTitle); pickCol.addView(pickerAddress)
+        trigger.addView(pickCol, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 6))
+        pickerBadge = label("BT", 9.5f, mono = true).apply {
+            background = Sun.rounded(this@MainActivity, Sun.LEAF_SOFT, 10f, 1f, Color.parseColor("#805C3A21")); setPadding(dp(8), dp(1), dp(8), dp(1))
+        }
+        trigger.addView(pickerBadge, lp(end = 6))
+        pickerChevron = label("▾", 14f).apply {
+            gravity = Gravity.CENTER; background = Sun.rounded(this@MainActivity, Sun.PALE_YELLOW, 8f, 1.5f, Color.parseColor("#995C3A21"))
+        }
+        trigger.addView(pickerChevron, LinearLayout.LayoutParams(dp(26), dp(26)))
+        inner.addView(trigger)
+
+        pickerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            background = Sun.rounded(this@MainActivity, Color.parseColor("#FFFBEA"), 16f, 2f); setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val panelHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        panelHead.addView(label("Pilih Printer Bluetooth", 11.5f), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pickerCount = label("0 perangkat", 10f, mono = true).apply {
+            background = Sun.rounded(this@MainActivity, Color.parseColor("#99FFD23F"), 10f, 1f, Color.parseColor("#665C3A21")); setPadding(dp(8), dp(1), dp(8), dp(1))
+        }
+        panelHead.addView(pickerCount)
+        pickerPanel.addView(panelHead)
+        pickerList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pickerPanel.addView(pickerList, lp(top = 8))
+        inner.addView(pickerPanel, lp(top = 8))
+
+        val twoCols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btBtn = cartoonButton("⟳  MUAT ULANG BLUETOOTH", Sun.CARD, Sun.CARD, 11f) { loadDevices(); PrintForegroundService.drain(this) }
+        usbBtn = cartoonButton("⚯  CARI / GUNAKAN USB OTG", Sun.CARD, Sun.CARD, 11f) { scanUsbPrinters() }
+        twoCols.addView(btBtn, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 4))
+        twoCols.addView(usbBtn, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 4))
+        inner.addView(twoCols, lp(top = 10))
+        modeBtn = cartoonButton("GUNAKAN BLUETOOTH", Color.parseColor("#FFF6DF"), Color.parseColor("#FFF6DF"), 12f) {
+            devices.getOrNull(selectedIdx)?.let { PrinterPrefs.selectBluetooth(this, it.address); status.text = "Transport aktif: Bluetooth"; renderTransport(); PrintForegroundService.drain(this) }
+                ?: run { status.text = "Pilih printer Bluetooth terlebih dahulu." }
+        }
+        inner.addView(modeBtn, lp(top = 10))
+        content.addView(outer, lp(bottom = 14))
+
+        // ---- Aksi cepat ----
+        content.addView(cartoonButton("✿  CETAK TES", Color.parseColor("#FFE066"), Sun.GOLD, 16f) { printTest() }.apply { setPadding(dp(14), dp(14), dp(14), dp(18)) })
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+        actionRow.addView(cartoonButton("↻  CETAK ULANG TERAKHIR", Sun.LEAF_SOFT, Sun.LEAF_SOFT, 11.5f) { confirmReprintLast() }, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f, end = 5))
+        val reviewWrap = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        reviewWrap.addView(cartoonButton("⚠  TINJAU PEKERJAAN BERMASALAH", Sun.WARM_YELLOW, Sun.WARM_YELLOW, 11.5f) { reviewProblemJobs() }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        errorBadge = label("0", 10f, mono = true).apply {
+            gravity = Gravity.CENTER; background = Sun.rounded(this@MainActivity, Sun.LEAF_SOFT, 12f, 2f); setPadding(dp(6), dp(1), dp(6), dp(1)); minWidth = dp(22)
+        }
+        reviewWrap.addView(errorBadge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, -dp(8), -dp(4), 0) })
+        actionRow.addView(reviewWrap, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f, start = 5))
+        content.addView(actionRow, lp(top = 12))
+        content.addView(cartoonButton("↻  PERBARUI RIWAYAT", Sun.LEAF_SOFT, Sun.LEAF_SOFT, 12f) { refreshHistory(); status.text = "Riwayat aktivitas diperbarui" }, lp(top = 12))
+
+        // ---- Riwayat aktivitas & callback ----
+        val logHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        logHead.addView(ImageView(this).apply { setImageResource(R.drawable.ic_flower_mini) }, LinearLayout.LayoutParams(dp(20), dp(20)))
+        logHead.addView(label("Riwayat Aktivitas & Callback", 14.5f), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 6))
+        logCount = label("0 log", 10.5f, Sun.BROWN_LIGHT, mono = true)
+        logHead.addView(logCount)
+        content.addView(logHead, lp(top = 22, start = 2))
+
+        chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        content.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) }, lp(top = 10))
+        logList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(logList, lp(top = 10))
+        ribbon = label("", 11f).apply {
+            gravity = Gravity.CENTER
+            background = Sun.rounded(this@MainActivity, Color.parseColor("#FFF6DF"), 12f, 2f, Sun.BROWN_LIGHT); setPadding(dp(16), dp(7), dp(16), dp(7))
+        }
+        content.addView(ribbon, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, top = 12).apply { gravity = Gravity.CENTER_HORIZONTAL })
+
+        setContentView(frame)
         loadDevices()
         refreshHistory()
     }
 
-    private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
-        text = label
-        setOnClickListener { action() }
+    // ---------- Pemilih printer ----------
+    private fun onPickerTapped() {
+        if (PrinterPrefs.transport(this) == "USB") { scanUsbPrinters(); return }
+        if (devices.isEmpty()) { status.text = "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android."; return }
+        val open = pickerPanel.visibility != View.VISIBLE
+        pickerPanel.visibility = if (open) View.VISIBLE else View.GONE
+        pickerChevron.text = if (open) "▴" else "▾"
+        pickerChevron.background = Sun.rounded(this, if (open) Sun.PETAL else Sun.PALE_YELLOW, 8f, 1.5f, Color.parseColor("#995C3A21"))
+    }
+
+    private fun renderPicker() {
+        if (!::pickerList.isInitialized) return
+        val usb = PrinterPrefs.transport(this) == "USB"
+        pickerList.removeAllViews()
+        pickerCount.text = "${devices.size} perangkat"
+        devices.forEachIndexed { index, device ->
+            val active = index == selectedIdx
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isClickable = true
+                background = if (active) Sun.cartoon(this@MainActivity, Color.parseColor("#FFF5CC"), Color.parseColor("#FFE48A"), 14f, 2f)
+                             else Sun.cartoon(this@MainActivity, Sun.CARD, Sun.CARD, 14f, 2f)
+                setPadding(dp(10), dp(8), dp(10), dp(10))
+                setOnClickListener {
+                    selectedIdx = index
+                    if (PrinterPrefs.transport(this@MainActivity) == "BLUETOOTH") PrinterPrefs.saveSelectedAddress(this@MainActivity, device.address)
+                    pickerPanel.visibility = View.GONE; pickerChevron.text = "▾"
+                    pickerChevron.background = Sun.rounded(this@MainActivity, Sun.PALE_YELLOW, 8f, 1.5f, Color.parseColor("#995C3A21"))
+                    status.text = "Printer dipilih: ${deviceName(device)}"
+                    renderPicker()
+                }
+            }
+            row.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_flower_mini); setPadding(dp(5), dp(5), dp(5), dp(5))
+                background = Sun.rounded(this@MainActivity, if (active) Sun.PETAL else Color.parseColor("#FFF9E6"), 9f, 1.8f)
+            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(label(deviceName(device), 12.5f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(label(device.address, 10f, Sun.BROWN_LIGHT, mono = true))
+            row.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 6))
+            row.addView(label(if (active) "✓ Aktif" else "○ Pilih", 10f).apply {
+                background = Sun.rounded(this@MainActivity, if (active) Sun.LEAF_SOFT else Sun.CARD, 12f, 1.8f); setPadding(dp(8), dp(3), dp(8), dp(3))
+            })
+            pickerList.addView(row, lp(top = if (index == 0) 0 else 6))
+        }
+        if (usb) {
+            pickerTitle.text = "Printer USB OTG"
+            pickerAddress.text = PrinterPrefs.selectedUsbId(this)?.let { "VID:PID $it" } ?: (PrinterPrefs.selectedUsbDevice(this) ?: "ketuk untuk memilih")
+            pickerBadge.text = "OTG"
+        } else {
+            val d = devices.getOrNull(selectedIdx)
+            pickerTitle.text = d?.let { deviceName(it) } ?: "Belum ada printer"
+            pickerAddress.text = d?.address ?: "Pair printer dari Pengaturan Android"
+            pickerBadge.text = "BT"
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun deviceName(d: BluetoothDevice): String = try { d.name ?: "Printer" } catch (_: SecurityException) { "Printer" }
+
+    /** Tombol transport aktif berwarna kuning (seperti mockup); lainnya putih. */
+    private fun renderTransport() {
+        if (!::btBtn.isInitialized) return
+        val usb = PrinterPrefs.transport(this) == "USB"
+        val pad = { v: TextView -> v.setPadding(dp(10), dp(10), dp(10), dp(13)) }
+        btBtn.background = if (usb) Sun.cartoon(this, Sun.CARD) else Sun.cartoon(this, Sun.PETAL_LIGHT, Sun.PETAL)
+        usbBtn.background = if (usb) Sun.cartoon(this, Sun.PETAL_LIGHT, Sun.PETAL) else Sun.cartoon(this, Sun.CARD)
+        pad(btBtn); pad(usbBtn)
+        modeBtn.text = if (usb) "GUNAKAN BLUETOOTH" else "✓ BLUETOOTH AKTIF"
+        modeBtn.setPadding(dp(10), dp(10), dp(10), dp(13))
+        renderPicker()
+    }
+
+    // ---------- Riwayat ----------
+    private val monthsId = arrayOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+    private fun formatTime(ms: Long): String {
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        return "%02d %s %d • %02d:%02d:%02d".format(c.get(Calendar.DAY_OF_MONTH), monthsId[c.get(Calendar.MONTH)], c.get(Calendar.YEAR), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND))
+    }
+
+    private fun groupOf(status: String): String = when (status) {
+        "SUCCESS", "CALLBACK_SENT" -> "SUCCESS"
+        "QUEUED", "PRINTING", "RETRY_QUEUED", "CALLBACK_QUEUED" -> "PRINTING"
+        "CALLBACK_SKIPPED" -> "SKIPPED"
+        else -> "FAILED"   // FAILED, PARTIAL, UNKNOWN, CALLBACK_FAILED, CALLBACK_ABANDONED, CALLBACK_QUEUE_ERROR
+    }
+
+    private fun badgeColors(status: String): Triple<Int, Int, Int> = when (groupOf(status)) {   // latar, teks, garis
+        "SUCCESS" -> Triple(Color.parseColor("#DCFCE7"), Color.parseColor("#166534"), Sun.LEAF)
+        "PRINTING" -> Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#92400E"), Color.parseColor("#F59E0B"))
+        "SKIPPED" -> Triple(Color.parseColor("#FFEDD5"), Color.parseColor("#9A3412"), Color.parseColor("#FB923C"))
+        else -> Triple(Sun.RED_SOFT, Sun.RED_DARK, Color.parseColor("#F87171"))
+    }
+
+    private fun renderChips() {
+        chipRow.removeAllViews()
+        listOf("ALL" to "Semua", "SUCCESS" to "Success", "PRINTING" to "Printing", "SKIPPED" to "Skipped", "FAILED" to "Gagal").forEach { (key, name) ->
+            val on = key == activeFilter
+            chipRow.addView(label(name, 11f, bold = on).apply {
+                background = if (on) Sun.cartoon(this@MainActivity, Sun.PETAL, Sun.PETAL, 20f, 2f)
+                             else Sun.rounded(this@MainActivity, Sun.CARD, 20f, 2f, Color.parseColor("#595C3A21"))
+                setPadding(dp(14), dp(5), dp(14), dp(if (on) 8 else 5)); isClickable = true
+                setOnClickListener { activeFilter = key; renderLogs() }
+            }, lp(end = 6, bottom = 2))
+        }
+    }
+
+    private fun renderLogs() {
+        if (!::logList.isInitialized) return
+        renderChips()
+        val all = store.recentEvents(100)
+        val shown = if (activeFilter == "ALL") all else all.filter { groupOf(it.status) == activeFilter }
+        logCount.text = "${shown.size} log"
+        logList.removeAllViews()
+        if (shown.isEmpty()) {
+            logList.addView(label("Belum ada riwayat pada kategori ini.", 12f, Sun.BROWN_LIGHT, bold = false).apply {
+                gravity = Gravity.CENTER
+                background = Sun.rounded(this@MainActivity, Sun.CARD, 16f, 1.5f, Color.parseColor("#4D5C3A21"), 6f); setPadding(dp(16), dp(22), dp(16), dp(22))
+            })
+        }
+        shown.forEachIndexed { i, e ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Sun.rounded(this@MainActivity, Sun.CARD, 16f, 1.8f, Color.parseColor("#735C3A21")); setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(label(e.receiptId, 11f, mono = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+            left.addView(label(formatTime(e.at), 10f, Sun.BROWN_LIGHT, bold = false, mono = true), lp(top = 2))
+            top.addView(left, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 8))
+            val (bg, fg, line) = badgeColors(e.status)
+            top.addView(label(e.status, 10f, fg, mono = true).apply {
+                background = Sun.rounded(this@MainActivity, bg, 14f, 1.5f, line); setPadding(dp(9), dp(2), dp(9), dp(2))
+            })
+            card.addView(top)
+            card.addView(View(this).apply { setBackgroundColor(Color.parseColor("#335C3A21")) }, lp(ViewGroup.LayoutParams.MATCH_PARENT, 1, top = 7))
+            card.addView(label(e.detail, 11f, Color.parseColor("#E65C3A21"), bold = false), lp(top = 6))
+            logList.addView(card, lp(top = if (i == 0) 0 else 8))
+        }
+        val c = store.callbackCounts()
+        ribbon.text = "✔ Callback tersimpan: ${c.first} pending dari ${c.second} event"
+    }
+
+    private fun cuteDialog(heading: String, title: String, message: String, button: String, headerColor: Int = Sun.TAN) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Sun.rounded(this@MainActivity, Sun.CREAM, 24f, 2.5f) }
+        box.addView(label(heading, 14f).apply {
+            background = Sun.rounded(this@MainActivity, Sun.WARM_YELLOW, 20f); setPadding(dp(20), dp(14), dp(20), dp(14))
+        })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(18)) }
+        body.addView(label(title, 14f).apply { gravity = Gravity.CENTER })
+        body.addView(label(message, 12.5f, Color.parseColor("#CC5C3A21"), bold = false).apply { gravity = Gravity.CENTER }, lp(top = 8))
+        body.addView(cartoonButton(button, headerColor, headerColor, 12.5f) { dialog.dismiss() }, lp(top = 14))
+        box.addView(body)
+        dialog.setContentView(box)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.9f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     private fun showInfo() {
-        AlertDialog.Builder(this)
-            .setTitle("Tentang Himawari Print Bridge")
-            .setMessage("Himawari Print Bridge ${BuildConfig.VERSION_NAME}\n\nPenghubung cetak struk POS ke printer thermal. Mendukung Bluetooth dan USB OTG (beta).\n\nCopyright © Himawari-hub 2026")
-            .setPositiveButton("Tutup", null)
-            .show()
+        val usb = PrinterPrefs.transport(this) == "USB"
+        val c = store.callbackCounts()
+        cuteDialog(
+            "Himawari Print Bridge v${BuildConfig.VERSION_NAME}",
+            "Penghubung cetak struk POS ke printer thermal",
+            "Transport aktif: ${if (usb) "USB OTG" else "Bluetooth"}\nPrinter Bluetooth ter-pair: ${devices.size}\nCallback: ${c.first} pending dari ${c.second} event\n\nMendukung Bluetooth dan USB OTG (beta).\nCopyright © Himawari-hub 2026",
+            "Oke, Mengerti!", Sun.PETAL
+        )
     }
 
     private fun requestBtPermission() {
@@ -180,23 +496,15 @@ class MainActivity : Activity() {
     private fun loadDevices() {
         try {
             devices = printer.pairedDevices()
-            val labels = devices.map { "${it.name ?: "Printer"} (${it.address})" }
-            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
             val saved = PrinterPrefs.selectedAddress(this)
-            val index = devices.indexOfFirst { it.address == saved }.let { if (it >= 0) it else 0 }
-            if (devices.isNotEmpty()) spinner.setSelection(index)
-            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    devices.getOrNull(position)?.let { if (PrinterPrefs.transport(this@MainActivity) == "BLUETOOTH") PrinterPrefs.saveSelectedAddress(this@MainActivity, it.address) }
-                }
-            }
+            selectedIdx = devices.indexOfFirst { it.address == saved }.let { if (it >= 0) it else 0 }
             status.text = if (devices.isEmpty()) "Tidak ada printer ter-pair. Pair printer dari Pengaturan Android." else "Printer ditemukan: ${devices.size}"
         } catch (error: Exception) {
+            devices = emptyList()
             status.text = "Izin Bluetooth diperlukan: ${error.message}"
         }
+        renderPicker()
     }
-
 
     private val usbPermissionAction = "id.himawari.printbridge.USB_PERMISSION"
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -211,7 +519,7 @@ class MainActivity : Activity() {
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) || (device != null && manager.hasPermission(device))
             if (device != null && granted) {
-                PrinterPrefs.selectUsb(this@MainActivity, device)
+                PrinterPrefs.selectUsb(this@MainActivity, device); renderTransport()
                 status.text = "Printer USB dipilih: ${device.deviceName}. Transport USB aktif."
                 PrintForegroundService.drain(this@MainActivity)
             } else status.text = "Izin USB tidak diberikan."
@@ -238,7 +546,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Pilih perangkat USB").setItems(labels) { _, which ->
             val device = found[which]
             if (manager.hasPermission(device)) {
-                PrinterPrefs.selectUsb(this, device)
+                PrinterPrefs.selectUsb(this, device); renderTransport()
                 status.text = "Printer USB dipilih: ${device.productName ?: device.deviceName}"
                 PrintForegroundService.drain(this)
             } else {
@@ -257,7 +565,7 @@ class MainActivity : Activity() {
     private fun reviewProblemJobs() {
         val jobs = store.reviewJobs()
         if (jobs.isEmpty()) {
-            AlertDialog.Builder(this).setMessage("Tidak ada pekerjaan FAILED, PARTIAL, atau UNKNOWN.").setPositiveButton("OK", null).show()
+            cuteDialog("Tinjau Pekerjaan Bermasalah", "Semua Antrean Lancar!", "Tidak ditemukan pekerjaan cetak yang gagal (0 error), sebagian, atau tidak diketahui.", "Tutup", Sun.LEAF_SOFT)
             return
         }
         val labels = jobs.map { "${it.receipt.id} • ${it.status}\n${it.detail}" }.toTypedArray()
@@ -301,8 +609,11 @@ class MainActivity : Activity() {
     }
 
     private fun refreshHistory() {
-        if (::history.isInitialized) history.text = store.historyText()
-        if (::status.isInitialized && !store.hasQueuedJobs()) status.text = "Antrean siap • ${devices.size} printer ditemukan"
+        if (!::logList.isInitialized) return
+        if (!store.hasQueuedJobs()) statusView.text = "Antrean siap • ${devices.size} printer ditemukan"
+        errorBadge.text = store.problemJobCount().toString()
+        renderTransport()
+        renderLogs()
     }
 
     override fun onResume() {

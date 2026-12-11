@@ -1,4 +1,4 @@
-# Himawari Print Bridge v0.5.3 — Stabilization Build
+# Himawari Print Bridge v0.5.5 — Tampilan "Cute Sunflower"
 
 Himawari Print Bridge menghubungkan Web POS Android ke printer struk ESC/POS melalui Bluetooth Classic SPP atau USB OTG. Paket ini mempertahankan antrean cetak lokal, callback outbox, retry callback melalui WorkManager, dan pencegahan transaksi duplikat.
 
@@ -7,6 +7,9 @@ Himawari Print Bridge menghubungkan Web POS Android ke printer struk ESC/POS mel
 - USB Host / OTG dengan endpoint USB Bulk OUT; USB attachment chooser menggunakan identitas perangkat yang telah diuji (VID 10473, PID 649).
 - ESC/POS, antrean cetak SQLite, callback PHP, retry callback, dan manual retry.
 - Tidak mencakup LAN atau Wi-Fi.
+
+## Perubahan v0.5.5
+- Desain ulang UI mengikuti mockup Cute Sunflower (lihat CHANGELOG-v0.5.5.txt). Logika cetak tidak berubah.
 
 ## Perubahan v0.5.3
 - Memetakan `UsbPrintException.printStatus` ke status pekerjaan cetak, termasuk `FAILED` dan `PARTIAL`, bukan selalu mengubahnya menjadi `FAILED`.

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Himawari" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sun_cream</item>
+        <item name="android:statusBarColor">@color/sun_cream</item>
+        <item name="android:navigationBarColor">@color/sun_cream</item>
+    </style>
+</resources>

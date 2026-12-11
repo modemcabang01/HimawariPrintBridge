@@ -1,0 +1,15 @@
+Himawari Print Bridge v0.5.5 (versionCode 55)
+
+Desain ulang tampilan (tema "Cute Sunflower", mengikuti mockup HTML)
+- Header: maskot bunga matahari (vector, bergoyang pelan), judul, lencana versi, tombol INFO.
+- Baris status antrean dengan indikator hijau; setiap pesan status juga tampil sebagai toast cokelat di bawah.
+- Kartu koneksi bertepi putus-putus: pemilih printer bergaya kartu (daftar kartu inline dengan "Aktif/Pilih"), tombol Muat ulang Bluetooth, Cari/gunakan USB OTG, dan tombol mode. Tombol transport aktif berwarna kuning.
+- Tombol kartun 3D (garis tepi cokelat, bayangan bawah, turun saat ditekan): CETAK TES, Cetak ulang terakhir, Tinjau pekerjaan bermasalah (lencana jumlah bermasalah), Perbarui riwayat.
+- Riwayat berupa kartu per kejadian (ID, waktu, lencana status berwarna, pesan) dengan chip filter Semua / Success / Printing / Skipped / Gagal, serta pita "Callback tersimpan: N pending dari M event".
+- Dialog Info dan "Semua antrean lancar" bergaya tema.
+- Status bar dan navigation bar krem dengan ikon gelap; tetap memakai window insets (edge-to-edge Android 15).
+
+Teknis
+- PrintStore: recentEvents(), callbackCounts(), problemJobCount() untuk riwayat terstruktur.
+- Tidak ada perubahan alur cetak, callback, USB, atau Bluetooth.
+- Font memakai sans-serif bawaan Android (Fredoka pada mockup tidak disertakan).

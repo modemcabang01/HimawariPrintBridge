@@ -3,9 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Versi bisa disuplai CI: gradle assembleRelease -PappVersionCode=123 -PappVersionName=0.5.4
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 54
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "0.5.4"
+// Versi bisa disuplai CI: gradle assembleRelease -PappVersionCode=123 -PappVersionName=0.5.5
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 55
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "0.5.5"
 
 // Kunci rilis dibaca dari environment (GitHub Secrets). Jika tidak ada, build release tetap jalan tetapi TIDAK ditandatangani.
 val ksPath: String? = System.getenv("KEYSTORE_PATH")

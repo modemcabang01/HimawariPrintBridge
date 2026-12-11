@@ -27,6 +27,8 @@ data class StoredPrintJob(
     val parentJobId: String?
 )
 
+data class LogEvent(val receiptId: String, val status: String, val detail: String, val at: Long)
+
 /**
  * Satu instance bersama untuk seluruh proses (service, worker, activity), agar @Synchronized
  * benar-benar saling mengunci dan tidak ada beberapa koneksi SQLite yang berebut tulis.
@@ -355,6 +357,27 @@ class PrintStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "hima
     @Synchronized
     fun addDiagnostic(receiptId: String, status: String, detail: String) {
         addEvent(writableDatabase, null, receiptId, status, detail, System.currentTimeMillis())
+    }
+
+    /** Riwayat terstruktur untuk daftar kartu di layar utama (terbaru dahulu). */
+    @Synchronized
+    fun recentEvents(limit: Int = 100): List<LogEvent> {
+        val c = readableDatabase.rawQuery("SELECT receipt_id, status, detail, at FROM print_events ORDER BY event_id DESC LIMIT ?", arrayOf(limit.toString()))
+        return c.use { cur -> buildList { while (cur.moveToNext()) add(LogEvent(cur.getString(0), cur.getString(1), cur.getString(2), cur.getLong(3))) } }
+    }
+
+    /** (pending, total) callback outbox. */
+    @Synchronized
+    fun callbackCounts(): Pair<Int, Int> {
+        val c = readableDatabase.rawQuery("SELECT COUNT(*), COALESCE(SUM(CASE WHEN delivered_at IS NULL THEN 1 ELSE 0 END),0) FROM callback_outbox", null)
+        return c.use { if (it.moveToFirst()) it.getInt(1) to it.getInt(0) else 0 to 0 }
+    }
+
+    /** Jumlah pekerjaan FAILED/PARTIAL/UNKNOWN untuk lencana tombol Tinjau. */
+    @Synchronized
+    fun problemJobCount(): Int {
+        val c = readableDatabase.rawQuery("SELECT COUNT(*) FROM print_jobs WHERE status IN ('FAILED','PARTIAL','UNKNOWN')", null)
+        return c.use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
     fun historyText(): String {
