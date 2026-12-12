@@ -185,7 +185,7 @@ class MainActivity : Activity() {
         verRow.addView(label("v${BuildConfig.VERSION_NAME}", 11f, mono = true).apply {
             background = Sun.rounded(this@MainActivity, Color.parseColor("#80FFD23F"), 12f, 1f, Color.parseColor("#665C3A21")); setPadding(dp(8), dp(1), dp(8), dp(1))
         })
-        verRow.addView(label("POS Thermal", 11.5f, Sun.BROWN_LIGHT), lp(start = 6))
+        verRow.addView(label("POS Thermal", 11.5f, Sun.BROWN_LIGHT), lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, start = 6))
         titleCol.addView(verRow, lp(top = 3))
         header.addView(titleCol, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 8))
         header.addView(cartoonButton("ⓘ INFO", Color.parseColor("#FFE066"), Sun.GOLD, 12f) { showInfo() }.apply { setPadding(dp(14), dp(8), dp(14), dp(11)) })
@@ -221,14 +221,14 @@ class MainActivity : Activity() {
             background = Sun.rounded(this@MainActivity, Sun.PALE_YELLOW, 10f, 2f)
         }, LinearLayout.LayoutParams(dp(32), dp(32)))
         val pickCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pickerTitle = label("Belum ada printer", 13.5f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        pickerAddress = label("", 10.5f, Sun.BROWN_LIGHT, mono = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        pickerTitle = label("Belum ada printer", 16f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        pickerAddress = label("", 11.5f, Sun.BROWN_LIGHT, mono = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         pickCol.addView(pickerTitle); pickCol.addView(pickerAddress)
         trigger.addView(pickCol, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 6))
         pickerBadge = label("BT", 9.5f, mono = true).apply {
             background = Sun.rounded(this@MainActivity, Sun.LEAF_SOFT, 10f, 1f, Color.parseColor("#805C3A21")); setPadding(dp(8), dp(1), dp(8), dp(1))
         }
-        trigger.addView(pickerBadge, lp(end = 6))
+        trigger.addView(pickerBadge, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, end = 6))
         pickerChevron = label("▾", 14f).apply {
             gravity = Gravity.CENTER; background = Sun.rounded(this@MainActivity, Sun.PALE_YELLOW, 8f, 1.5f, Color.parseColor("#995C3A21"))
         }
@@ -336,8 +336,8 @@ class MainActivity : Activity() {
                 background = Sun.rounded(this@MainActivity, if (active) Sun.PETAL else Color.parseColor("#FFF9E6"), 9f, 1.8f)
             }, LinearLayout.LayoutParams(dp(30), dp(30)))
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(label(deviceName(device), 12.5f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            col.addView(label(device.address, 10f, Sun.BROWN_LIGHT, mono = true))
+            col.addView(label(deviceName(device), 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(label(device.address, 11f, Sun.BROWN_LIGHT, mono = true))
             row.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 10, end = 6))
             row.addView(label(if (active) "✓ Aktif" else "○ Pilih", 10f).apply {
                 background = Sun.rounded(this@MainActivity, if (active) Sun.LEAF_SOFT else Sun.CARD, 12f, 1.8f); setPadding(dp(8), dp(3), dp(8), dp(3))
@@ -402,7 +402,7 @@ class MainActivity : Activity() {
                              else Sun.rounded(this@MainActivity, Sun.CARD, 20f, 2f, Color.parseColor("#595C3A21"))
                 setPadding(dp(14), dp(5), dp(14), dp(if (on) 8 else 5)); isClickable = true
                 setOnClickListener { activeFilter = key; renderLogs() }
-            }, lp(end = 6, bottom = 2))
+            }, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, end = 6, bottom = 2))
         }
     }
 
