@@ -366,6 +366,16 @@ class PrintStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "hima
         return c.use { cur -> buildList { while (cur.moveToNext()) add(LogEvent(cur.getString(0), cur.getString(1), cur.getString(2), cur.getLong(3))) } }
     }
 
+    /** Hapus baris riwayat aktivitas saja; pekerjaan cetak, struk, dan outbox callback tetap utuh. */
+    @Synchronized
+    fun clearEvents() { writableDatabase.execSQL("DELETE FROM print_events") }
+
+    @Synchronized
+    fun lastEventId(): Long {
+        val c = readableDatabase.rawQuery("SELECT COALESCE(MAX(event_id), 0) FROM print_events", null)
+        return c.use { if (it.moveToFirst()) it.getLong(0) else 0L }
+    }
+
     /** (pending, total) callback outbox. */
     @Synchronized
     fun callbackCounts(): Pair<Int, Int> {

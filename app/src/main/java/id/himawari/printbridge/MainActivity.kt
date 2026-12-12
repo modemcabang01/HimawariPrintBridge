@@ -55,6 +55,10 @@ class MainActivity : Activity() {
     private lateinit var logList: LinearLayout
     private lateinit var logCount: TextView
     private lateinit var ribbon: TextView
+    private lateinit var scrollView: ScrollView
+    private var lastSig = ""
+    private val pollHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val poller = object : Runnable { override fun run() { refreshHistory(false); pollHandler.postDelayed(this, 2000) } }
     private lateinit var chipRow: LinearLayout
     private var devices: List<BluetoothDevice> = emptyList()
     private var selectedIdx = 0
@@ -64,7 +68,7 @@ class MainActivity : Activity() {
     /** Kode lama menulis `status.text = ...`; kini otomatis memperbarui baris status dan menampilkan toast bergaya tema. */
     inner class StatusProxy {
         var text: String = ""
-            set(value) { field = value; if (this@MainActivity::statusView.isInitialized) statusView.text = value; showToast(value) }
+            set(value) { field = value; if (this@MainActivity::statusView.isInitialized) statusView.text = value; showToast(value); pollHandler.postDelayed({ refreshHistory(false) }, 600) }
     }
     private val status = StatusProxy()
 
@@ -152,6 +156,7 @@ class MainActivity : Activity() {
     private fun buildUi() {
         val frame = FrameLayout(this).apply { setBackgroundColor(Sun.CREAM) }
         val scroll = ScrollView(this).apply { isFillViewport = false; clipChildren = false; clipToPadding = false }
+        scrollView = scroll
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
         scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         frame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -160,7 +165,7 @@ class MainActivity : Activity() {
             background = Sun.rounded(this@MainActivity, Sun.BROWN, 16f, 2f, Sun.PETAL)
             setPadding(dp(16), dp(10), dp(16), dp(10)); visibility = View.GONE
         }
-        frame.addView(toastView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(20)) })
+        frame.addView(toastView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(64)) })
 
         // targetSdk 35 memaksa edge-to-edge: pakai inset sistem agar konten tidak tertutup status & navigation bar.
         ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
@@ -170,7 +175,7 @@ class MainActivity : Activity() {
         }
         WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
 
-        content.setPadding(dp(16), dp(10), dp(16), dp(20))
+        content.setPadding(dp(16), dp(10), dp(16), dp(76))   // ruang untuk pita callback yang melayang di dasar layar
 
         // ---- Header: maskot, judul, versi, tombol INFO ----
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -280,7 +285,8 @@ class MainActivity : Activity() {
         // ---- Riwayat aktivitas & callback ----
         val logHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         logHead.addView(ImageView(this).apply { setImageResource(R.drawable.ic_flower_mini) }, LinearLayout.LayoutParams(dp(20), dp(20)))
-        logHead.addView(label("Riwayat Aktivitas & Callback", 14.5f), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 6))
+        logHead.addView(label("Riwayat Aktivitas & Callback", 14f), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, start = 6, end = 6))
+        logHead.addView(cartoonButton("🗑 Bersihkan", Sun.RED_SOFT, Sun.RED_SOFT, 10f) { confirmClearHistory() }.apply { setPadding(dp(8), dp(3), dp(8), dp(5)); background = Sun.cartoon(this@MainActivity, Sun.RED_SOFT, Sun.RED_SOFT, 10f, 2f, 1.5f) }, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, end = 8))
         logCount = label("0 log", 10.5f, Sun.BROWN_LIGHT, mono = true)
         logHead.addView(logCount)
         content.addView(logHead, lp(top = 22, start = 2))
@@ -293,7 +299,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = Sun.rounded(this@MainActivity, Color.parseColor("#FFF6DF"), 12f, 2f, Sun.BROWN_LIGHT); setPadding(dp(16), dp(7), dp(16), dp(7))
         }
-        content.addView(ribbon, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, top = 12).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        // Pita callback melayang di dasar layar (tidak ikut ter-scroll), seperti mockup.
+        frame.addView(ribbon, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16), 0, dp(16), dp(14)) })
 
         setContentView(frame)
         loadDevices()
@@ -426,7 +433,7 @@ class MainActivity : Activity() {
             }
             val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            left.addView(label(e.receiptId, 11f, mono = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+            left.addView(idChip(e.receiptId, 11f), lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             left.addView(label(formatTime(e.at), 10f, Sun.BROWN_LIGHT, bold = false, mono = true), lp(top = 2))
             top.addView(left, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 8))
             val (bg, fg, line) = badgeColors(e.status)
@@ -442,22 +449,55 @@ class MainActivity : Activity() {
         ribbon.text = "✔ Callback tersimpan: ${c.first} pending dari ${c.second} event"
     }
 
-    private fun cuteDialog(heading: String, title: String, message: String, button: String, headerColor: Int = Sun.TAN) {
+    /** Kerangka dialog bertema: kotak berbingkai cokelat, pita judul yang rata dengan sisi dalam bingkai, lalu isi (build). */
+    private fun themedDialog(heading: String, headerColor: Int = Sun.WARM_YELLOW, build: (LinearLayout, Dialog) -> Unit): Dialog {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Sun.rounded(this@MainActivity, Sun.CREAM, 24f, 2.5f) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Sun.rounded(this@MainActivity, Sun.CREAM, 24f, 2.5f)
+            setPadding(dp(3), dp(3), dp(3), dp(3))   // isi (termasuk pita judul) berada di dalam bingkai, bukan menimpanya
+        }
+        val r = dp(21).toFloat()
         box.addView(label(heading, 14f).apply {
-            background = Sun.rounded(this@MainActivity, Sun.WARM_YELLOW, 20f); setPadding(dp(20), dp(14), dp(20), dp(14))
+            background = GradientDrawable().apply { setColor(headerColor); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            setPadding(dp(18), dp(13), dp(18), dp(13))
         })
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(18)) }
-        body.addView(label(title, 14f).apply { gravity = Gravity.CENTER })
-        body.addView(label(message, 12.5f, Color.parseColor("#CC5C3A21"), bold = false).apply { gravity = Gravity.CENTER }, lp(top = 8))
-        body.addView(cartoonButton(button, headerColor, headerColor, 12.5f) { dialog.dismiss() }, lp(top = 14))
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(17), dp(14), dp(17), dp(16)) }
+        build(body, dialog)
         box.addView(body)
         dialog.setContentView(box)
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.9f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
+        return dialog
+    }
+
+    /** Blok warna untuk ID struk (dipakai di dialog dan kartu riwayat). */
+    private fun idChip(id: String, sp: Float = 12.5f): TextView = label(id, sp, mono = true).apply {
+        background = Sun.rounded(this@MainActivity, Color.parseColor("#FFE9A8"), 8f, 1.2f, Color.parseColor("#80F9B816"))
+        setPadding(dp(8), dp(3), dp(8), dp(3)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+    }
+
+    private fun cuteDialog(heading: String, title: String, message: String, button: String, headerColor: Int = Sun.TAN) {
+        themedDialog(heading) { body, dialog ->
+            body.addView(label(title, 14f).apply { gravity = Gravity.CENTER })
+            body.addView(label(message, 12.5f, Color.parseColor("#CC5C3A21"), bold = false).apply { gravity = Gravity.CENTER }, lp(top = 8))
+            body.addView(cartoonButton(button, headerColor, headerColor, 12.5f) { dialog.dismiss() }, lp(top = 14))
+        }
+    }
+
+    /** Konfirmasi bergaya tema: pertanyaan, ID struk berblok warna, catatan, lalu tombol Batal dan aksi. */
+    private fun confirmDialog(heading: String, question: String, id: String, note: String, okLabel: String, onOk: () -> Unit) {
+        themedDialog(heading) { body, dialog ->
+            body.addView(label(question, 14f, bold = false).apply { gravity = Gravity.CENTER })
+            body.addView(idChip(id, 13.5f), lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, top = 8).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            body.addView(label(note, 12f, Color.parseColor("#999999"), bold = false).apply { gravity = Gravity.CENTER }, lp(top = 10))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(cartoonButton("Batal", Sun.CARD, Sun.CARD, 12.5f) { dialog.dismiss() }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 5))
+            row.addView(cartoonButton(okLabel, Color.parseColor("#FFE066"), Sun.GOLD, 12.5f) { dialog.dismiss(); onOk() }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f, start = 5))
+            body.addView(row, lp(top = 16))
+        }
     }
 
     private fun showInfo() {
@@ -568,21 +608,36 @@ class MainActivity : Activity() {
             cuteDialog("Tinjau Pekerjaan Bermasalah", "Semua Antrean Lancar!", "Tidak ditemukan pekerjaan cetak yang gagal (0 error), sebagian, atau tidak diketahui.", "Tutup", Sun.LEAF_SOFT)
             return
         }
-        val labels = jobs.map { "${it.receipt.id} • ${it.status}\n${it.detail}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Pilih pekerjaan untuk ditinjau")
-            .setItems(labels) { _, which -> confirmRetry(jobs[which]) }
-            .setNegativeButton("Tutup", null)
-            .show()
+        themedDialog("Pilih pekerjaan untuk ditinjau") { body, dialog ->
+            val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Sun.rounded(this@MainActivity, Sun.CARD, 14f, 1.5f, Color.parseColor("#735C3A21")); clipToOutline = true }
+            jobs.forEachIndexed { i, job ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; isClickable = true
+                    setBackgroundColor(if (i % 2 == 0) Sun.CARD else Color.parseColor("#F6EBD2"))   // baris selang-seling
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener { dialog.dismiss(); confirmRetry(job) }
+                }
+                val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                top.addView(idChip(job.receipt.id, 15f), lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 8))
+                val (bg, fg, line) = badgeColors(job.status)
+                top.addView(label(job.status, 10f, fg, mono = true).apply {
+                    background = Sun.rounded(this@MainActivity, bg, 14f, 1.5f, line); setPadding(dp(9), dp(2), dp(9), dp(2))
+                })
+                row.addView(top)
+                row.addView(label(job.detail, 13f, Color.parseColor("#999999"), bold = false), lp(top = 5))
+                list.addView(row)
+            }
+            val scroll = ScrollView(this).apply { addView(list) }
+            val h = if (jobs.size > 4) (resources.displayMetrics.heightPixels * 0.5f).toInt() else ViewGroup.LayoutParams.WRAP_CONTENT
+            body.addView(scroll, lp(ViewGroup.LayoutParams.MATCH_PARENT, h))
+            body.addView(cartoonButton("Tutup", Sun.CARD, Sun.CARD, 12.5f) { dialog.dismiss() }, lp(top = 14))
+        }
     }
 
     private fun confirmRetry(job: StoredPrintJob) {
-        AlertDialog.Builder(this)
-            .setTitle("Konfirmasi cetak ulang")
-            .setMessage("Cetak ulang ${job.receipt.id}? Pastikan printer sudah tersambung dan periksa apakah struk sebelumnya sudah tercetak. Percobaan baru akan dibuat tanpa menghapus riwayat lama.")
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Ya, cetak ulang") { _, _ -> PrintForegroundService.retry(this, job) }
-            .show()
+        confirmDialog("Konfirmasi cetak ulang", "Cetak ulang struk ini?", job.receipt.id,
+            "Pastikan printer sudah tersambung dan periksa apakah struk sebelumnya sudah tercetak. Percobaan baru dibuat tanpa menghapus riwayat lama.",
+            "Ya, cetak ulang") { PrintForegroundService.retry(this, job) }
     }
 
     private fun confirmReprintLast() {
@@ -591,12 +646,21 @@ class MainActivity : Activity() {
             status.text = "Belum ada transaksi berhasil untuk dicetak ulang."
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Cetak ulang transaksi?")
-            .setMessage("Cetak ulang ${receipt.id}? Ini akan membuat pekerjaan baru dan mempertahankan riwayat sebelumnya.")
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Cetak ulang") { _, _ -> PrintForegroundService.retry(this, receipt, null) }
-            .show()
+        confirmDialog("Cetak ulang transaksi?", "Cetak ulang transaksi ini?", receipt.id,
+            "Ini membuat pekerjaan baru dan mempertahankan riwayat sebelumnya.", "Cetak ulang") { PrintForegroundService.retry(this, receipt, null) }
+    }
+
+    private fun confirmClearHistory() {
+        themedDialog("Bersihkan riwayat?", Sun.RED_SOFT) { body, dialog ->
+            body.addView(label("Semua baris riwayat aktivitas akan dihapus dari layar ini.", 13.5f, bold = false).apply { gravity = Gravity.CENTER })
+            body.addView(label("Pekerjaan cetak, antrean, dan callback yang belum terkirim tidak ikut terhapus.", 12f, Color.parseColor("#999999"), bold = false).apply { gravity = Gravity.CENTER }, lp(top = 8))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(cartoonButton("Batal", Sun.CARD, Sun.CARD, 12.5f) { dialog.dismiss() }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f, end = 5))
+            row.addView(cartoonButton("Ya, bersihkan", Color.parseColor("#FCA5A5"), Color.parseColor("#F87171"), 12.5f) {
+                dialog.dismiss(); store.clearEvents(); refreshHistory(true); status.text = "Riwayat dibersihkan"
+            }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f, start = 5))
+            body.addView(row, lp(top = 16))
+        }
     }
 
     private fun printTest() {
@@ -608,17 +672,29 @@ class MainActivity : Activity() {
         PrintForegroundService.enqueue(this, receipt)
     }
 
-    private fun refreshHistory() {
+    /** Segarkan daftar. force=false (polling) hanya menggambar ulang bila isi antrean/riwayat berubah, dan posisi scroll dijaga. */
+    private fun refreshHistory(force: Boolean = true) {
         if (!::logList.isInitialized) return
+        val c = store.callbackCounts()
+        val sig = "${store.lastEventId()}|${c.first}|${c.second}|${store.problemJobCount()}|${store.hasQueuedJobs()}"
+        if (!force && sig == lastSig) return
+        lastSig = sig
         if (!store.hasQueuedJobs()) statusView.text = "Antrean siap • ${devices.size} printer ditemukan"
         errorBadge.text = store.problemJobCount().toString()
+        val y = scrollView.scrollY
         renderTransport()
         renderLogs()
+        scrollView.post { scrollView.scrollTo(0, y) }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) refreshHistory()
+        if (::store.isInitialized) { refreshHistory(); pollHandler.removeCallbacks(poller); pollHandler.postDelayed(poller, 2000) }
+    }
+
+    override fun onPause() {
+        pollHandler.removeCallbacks(poller)
+        super.onPause()
     }
 
     companion object { private const val REQUEST_BT_PERMISSION = 44 }
